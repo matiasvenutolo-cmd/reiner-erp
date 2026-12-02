@@ -1,4 +1,5 @@
 "use server";
+import { registrarCambioPieza } from "@/lib/data/maestros";
 
 import { redirect } from "next/navigation";
 import { plural } from "@/lib/formato";
@@ -444,9 +445,11 @@ export async function demoAction(fd: FormData) {
 
 /** Grilla de tiempos: guarda los minutos por unidad (y setup) de cada paso editado. */
 export async function guardarGrillaAction(fd: FormData) {
-  await getUsuarioDePlanta();
+  const u = await getUsuarioDePlanta();
   await correr(t(fd, "volver") || "/maestros/tiempos", async () => {
     let cambios = 0;
+    // Versiones (diciembre 2026): un renglón en el historial de cada pieza a la que se le cambiaron tiempos.
+    const porPieza = new Map<string, string[]>();
     for (const [k, v] of fd.entries()) {
       const m = /^(min|setup)__(.+)$/.exec(k);
       if (!m) continue;
@@ -456,7 +459,10 @@ export async function guardarGrillaAction(fd: FormData) {
       if (original === String(v)) continue;
       await db.update(operacion).set({ ...campo, tiempoOrigen: val === "" ? null : "definido" }).where(eq(operacion.id, m[2]));
       cambios++;
+      const [op] = await db.select({ piezaId: operacion.piezaId, secuencia: operacion.secuencia }).from(operacion).where(eq(operacion.id, m[2]));
+      if (op) porPieza.set(op.piezaId, [...(porPieza.get(op.piezaId) ?? []), `paso ${op.secuencia} ${m[1] === "min" ? "min/unidad" : "setup"} ${original || "—"} → ${val || "—"}`]);
     }
+    for (const [piezaId, detalle] of porPieza) await registrarCambioPieza(piezaId, u.id, `Tiempos (grilla): ${detalle.join(", ")}`);
     return `${cambios} tiempo${cambios === 1 ? "" : "s"} guardado${cambios === 1 ? "" : "s"}.`;
   });
 }

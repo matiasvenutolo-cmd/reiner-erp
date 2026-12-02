@@ -8,6 +8,8 @@ import {
   getProcesos,
   modeloDeCodigo,
   getNotasPieza,
+  getCambiosPieza,
+  getOrdenesEnCursoDePieza,
   getAdjuntosPieza,
 } from "@/lib/data/maestros";
 import { getStockDisponible, getWipEnCursoDePieza } from "@/lib/data/stock";
@@ -57,7 +59,7 @@ export default async function PiezaPage({
   // Taller ve la ficha (llega desde Stock y OT) pero no la modifica — ver src/lib/permisos.ts.
   const editable = puedeEditarMaestros((await getUsuarioActual()).rol);
 
-  const [conjunto, routing, stock, wip, notas, adjuntos, procesos, centros] = await Promise.all([
+  const [conjunto, routing, stock, wip, notas, adjuntos, procesos, centros, cambios, enCurso] = await Promise.all([
     getConjunto(pieza.conjuntoId),
     getRoutingPieza(pieza.id),
     getStockDisponible(pieza.id),
@@ -66,6 +68,8 @@ export default async function PiezaPage({
     getAdjuntosPieza(pieza.id),
     getProcesos(),
     getCentrosTrabajo(),
+    getCambiosPieza(pieza.id),
+    getOrdenesEnCursoDePieza(pieza.id),
   ]);
 
   return (
@@ -160,7 +164,16 @@ export default async function PiezaPage({
       )}
 
       <div>
-        <h2 className="text-sm font-semibold mb-2">Hoja de ruta</h2>
+        <h2 className="text-sm font-semibold mb-2">
+          Hoja de ruta{pieza.revision ? <span className="font-normal text-foreground-muted"> · revisión {pieza.revision}</span> : null}
+        </h2>
+        {/* Versiones (diciembre 2026): la hoja de ruta es una sola; un cambio también aplica a las órdenes en curso. */}
+        {editable && enCurso.length > 0 && (
+          <Aviso tipo="atencion">
+            Esta pieza está en {enCurso.length === 1 ? "una orden en curso" : `${enCurso.length} órdenes en curso`} ({enCurso.map((o) => o.codigo).join(", ")}): un cambio en la hoja de ruta también les
+            aplica. Si es un cambio de diseño, subí la revisión (abajo queda registrado en el historial).
+          </Aviso>
+        )}
         {routing.length === 0 && (
           <div className="badge-estado badge-alerta mb-3">Sin operaciones definidas{editable ? " — agregá la primera abajo." : "."}</div>
         )}
@@ -358,6 +371,29 @@ export default async function PiezaPage({
                       </button>
                     </form>
                   )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      {/* Versiones (diciembre 2026): cada cambio de ingeniería queda con quién, cuándo y la revisión vigente. */}
+      <div>
+        <h2 className="text-sm font-semibold mb-2">Historial de cambios</h2>
+        <div className="tarjeta p-4">
+          {cambios.length === 0 ? (
+            <p className="text-sm text-foreground-muted">Todavía no hay cambios registrados. Desde ahora, cada cambio de revisión, plano, material, tipo, hoja de ruta o tiempos queda acá.</p>
+          ) : (
+            <ul className="divide-y divide-border text-sm">
+              {cambios.map((c) => (
+                <li key={c.id} className="py-2 flex flex-wrap gap-x-3 gap-y-0.5">
+                  <span className="text-foreground-muted tabular-nums">
+                    {c.fecha.toLocaleString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "America/Argentina/Buenos_Aires" })}
+                  </span>
+                  <span className="font-medium">{c.quien}</span>
+                  {c.revision && <span className="badge-estado bg-surface-muted text-foreground">rev. {c.revision}</span>}
+                  <span className="flex-1 min-w-48">{c.texto}</span>
                 </li>
               ))}
             </ul>

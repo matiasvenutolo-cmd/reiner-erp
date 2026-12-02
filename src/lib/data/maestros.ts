@@ -22,6 +22,10 @@ import {
   piezaConfiguracion,
   operacion,
   usuario,
+  piezaCambio,
+  otPieza,
+  otConjunto,
+  otMaquina,
 } from "@/lib/db/schema";
 import type { Modelo, Configuracion, Conjunto, Pieza, Proceso, PiezaNota, PiezaAdjunto } from "@/lib/db/schema";
 
@@ -459,4 +463,113 @@ export async function getPiezasPorIds(ids: string[]): Promise<Map<string, Pieza>
   if (ids.length === 0) return new Map();
   const rows = await db.select().from(pieza).where(inArray(pieza.id, ids));
   return new Map(rows.map((r) => [r.id, r]));
+}
+
+
+// ── Alta de piezas en un conjunto y versiones (diciembre 2026) ─────────────
+
+export type NuevaPiezaInput = {
+  codigo: string;
+  nombre: string;
+  tipo: "fabricada" | "comprada";
+  cantidad: number;
+  material: string | null;
+  numeroPlano: string | null;
+  revision: string | null;
+  conjuntoId: string;
+  configuracionId: string;
+};
+
+/**
+ * Agrega una pieza a un conjunto de una máquina. Si el código no existe, crea la pieza; si ya existe en ese mismo
+ * conjunto (por ejemplo, la lleva otra máquina), sólo la suma a esta máquina con su cantidad.
+ */
+export async function crearPiezaEnConjunto(input: NuevaPiezaInput, usuarioId: string): Promise<{ piezaId: string; nueva: boolean }> {
+  const codigo = input.codigo.trim();
+  if (!codigo || !input.nombre.trim()) throw new Error("Faltan el código o el nombre de la pieza.");
+  if (!Number.isInteger(input.cantidad) || input.cantidad < 1) throw new Error("La cantidad por máquina tiene que ser 1 o más.");
+  const [existente] = await db.select().from(pieza).where(or(eq(pieza.id, codigo), eq(pieza.codigo, codigo)));
+  if (existente && existente.conjuntoId !== input.conjuntoId) throw new Error(`El código ${codigo} ya existe en otro conjunto (${existente.nombre}).`);
+  if (existente) {
+    const [ya] = await db.select().from(piezaConfiguracion).where(and(eq(piezaConfiguracion.piezaId, existente.id), eq(piezaConfiguracion.configuracionId, input.configuracionId)));
+    if (ya) throw new Error(`${existente.nombre} (${codigo}) ya está en esta máquina.`);
+    await db.insert(piezaConfiguracion).values({ piezaId: existente.id, configuracionId: input.configuracionId, cantidadNecesaria: input.cantidad });
+    await registrarCambioPieza(existente.id, usuarioId, `Agregada a la máquina ${await nombreMaquina(input.configuracionId)} × ${input.cantidad}`);
+    return { piezaId: existente.id, nueva: false };
+  }
+  await db.transaction(async (tx) => {
+    await tx.insert(pieza).values({
+      id: codigo,
+      codigo,
+      nombre: input.nombre.trim(),
+      conjuntoId: input.conjuntoId,
+      tipo: input.tipo,
+      clase: input.tipo === "comprada" ? "comercial" : "fabricada",
+      material: input.material,
+      numeroPlano: input.numeroPlano,
+      revision: input.revision,
+    });
+    await tx.insert(piezaConfiguracion).values({ piezaId: codigo, configuracionId: input.configuracionId, cantidadNecesaria: input.cantidad });
+  });
+  await registrarCambioPieza(codigo, usuarioId, `Alta de la pieza (${input.tipo === "comprada" ? "se compra" : "se fabrica"}) en la máquina ${await nombreMaquina(input.configuracionId)} × ${input.cantidad}`);
+  return { piezaId: codigo, nueva: true };
+}
+
+/** Cuántas lleva cada máquina. Las órdenes ya generadas no cambian: la cantidad se toma al generarlas. */
+export async function actualizarCantidadEnConfiguracion(piezaId: string, configuracionId: string, cantidad: number, usuarioId: string): Promise<void> {
+  if (!Number.isInteger(cantidad) || cantidad < 1) throw new Error("La cantidad por máquina tiene que ser 1 o más.");
+  const [antes] = await db.select().from(piezaConfiguracion).where(and(eq(piezaConfiguracion.piezaId, piezaId), eq(piezaConfiguracion.configuracionId, configuracionId)));
+  if (!antes || antes.cantidadNecesaria === cantidad) return;
+  await db.update(piezaConfiguracion).set({ cantidadNecesaria: cantidad }).where(and(eq(piezaConfiguracion.piezaId, piezaId), eq(piezaConfiguracion.configuracionId, configuracionId)));
+  await registrarCambioPieza(piezaId, usuarioId, `Cantidad por máquina en ${await nombreMaquina(configuracionId)}: ${antes.cantidadNecesaria} → ${cantidad}`);
+}
+
+/**
+ * Saca la pieza de una máquina (no la borra: queda con su historia, sus órdenes y su stock). No se puede si está en
+ * una orden de esa máquina que no está cerrada.
+ */
+export async function quitarPiezaDeConfiguracion(piezaId: string, configuracionId: string, usuarioId: string): Promise<void> {
+  const enCurso = await getOrdenesEnCursoDePieza(piezaId);
+  const deEstaMaquina = enCurso.filter((o) => o.configuracionId === configuracionId);
+  if (deEstaMaquina.length) throw new Error(`No se puede sacar: está en ${deEstaMaquina.map((o) => o.codigo).join(", ")}, que no está cerrada.`);
+  await db.delete(piezaConfiguracion).where(and(eq(piezaConfiguracion.piezaId, piezaId), eq(piezaConfiguracion.configuracionId, configuracionId)));
+  await registrarCambioPieza(piezaId, usuarioId, `Quitada de la máquina ${await nombreMaquina(configuracionId)}`);
+}
+
+/** Las órdenes no cerradas que tienen esta pieza para fabricar: un cambio en su hoja de ruta también les aplica. */
+export async function getOrdenesEnCursoDePieza(piezaId: string): Promise<{ id: string; codigo: string; configuracionId: string | null }[]> {
+  const filas = await db
+    .selectDistinct({ id: otMaquina.id, codigo: otMaquina.codigo, configuracionId: otMaquina.configuracionId })
+    .from(otPieza)
+    .innerJoin(otConjunto, eq(otConjunto.id, otPieza.otConjuntoId))
+    .innerJoin(otMaquina, eq(otMaquina.id, otConjunto.otMaquinaId))
+    .where(and(eq(otPieza.piezaId, piezaId), sql`${otPieza.cantidadAFabricar} > 0`, inArray(otMaquina.estadoProyecto, ["borrador", "activo", "en_montaje", "pausado"])));
+  return filas;
+}
+
+async function nombreMaquina(configuracionId: string): Promise<string> {
+  const [c] = await db.select({ nombre: configuracion.nombre }).from(configuracion).where(eq(configuracion.id, configuracionId));
+  return c?.nombre ?? configuracionId;
+}
+
+/** Guarda un cambio de ingeniería de la pieza, con la revisión vigente. */
+export async function registrarCambioPieza(piezaId: string, usuarioId: string, texto: string): Promise<void> {
+  const [p] = await db.select({ revision: pieza.revision }).from(pieza).where(eq(pieza.id, piezaId));
+  await db.insert(piezaCambio).values({ piezaId, usuarioId, texto, revision: p?.revision ?? null });
+}
+
+export async function getCambiosPieza(piezaId: string) {
+  return db
+    .select({ id: piezaCambio.id, texto: piezaCambio.texto, revision: piezaCambio.revision, fecha: piezaCambio.createdAt, quien: usuario.nombre })
+    .from(piezaCambio)
+    .innerJoin(usuario, eq(usuario.id, piezaCambio.usuarioId))
+    .where(eq(piezaCambio.piezaId, piezaId))
+    .orderBy(desc(piezaCambio.createdAt))
+    .limit(50);
+}
+
+/** Lo que hace falta para describir un paso en el historial ("paso 3 · Torno"). */
+export async function describirOperacion(operacionId: string): Promise<string> {
+  const [o] = await db.select({ secuencia: operacion.secuencia, proceso: proceso.nombre }).from(operacion).innerJoin(proceso, eq(proceso.id, operacion.procesoId)).where(eq(operacion.id, operacionId));
+  return o ? `paso ${o.secuencia} · ${o.proceso}` : "un paso";
 }

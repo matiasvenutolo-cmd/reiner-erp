@@ -313,6 +313,24 @@ export const pieza = pgTable("pieza", {
  * ve el historial completo de cambios en vez de un campo que se sobrescribe
  * (ver docs/05-backlog-release-2.md §1 y §2).
  */
+/**
+ * Versiones de la pieza (diciembre 2026): historial de cambios de ingeniería — revisión, plano, material, tipo y
+ * hoja de ruta. Cada cambio queda con quién, cuándo y con qué revisión estaba la pieza.
+ */
+export const piezaCambio = pgTable("pieza_cambio", {
+  id: id(),
+  piezaId: text("pieza_id")
+    .notNull()
+    .references(() => pieza.id),
+  texto: text("texto").notNull(),
+  /** La revisión vigente de la pieza después del cambio. */
+  revision: text("revision"),
+  usuarioId: text("usuario_id")
+    .notNull()
+    .references(() => usuario.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const piezaNota = pgTable("pieza_nota", {
   id: id(),
   piezaId: text("pieza_id")

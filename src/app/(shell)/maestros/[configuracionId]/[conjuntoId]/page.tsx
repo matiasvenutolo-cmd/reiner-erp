@@ -4,6 +4,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getConjunto, getConfiguracion, getPiezasPorConfiguracionYConjunto, getRoutingPieza } from "@/lib/data/maestros";
 import { getStockDisponible, getWipTotalEnCursoDePieza } from "@/lib/data/stock";
+import { getUsuarioActual } from "@/lib/session";
+import { puedeEditarMaestros } from "@/lib/permisos";
+import { Aviso } from "@/components/ui/Aviso";
+import { ConfirmarBoton } from "@/components/ui/ConfirmarBoton";
+import { crearPiezaEnConjuntoAction, actualizarCantidadEnConfiguracionAction, quitarPiezaDeConfiguracionAction } from "@/app/actions/maestros";
 
 /** Piezas de un conjunto, dentro de UNA máquina puntual (Release 3,
  * devolución del cliente): antes se mezclaban piezas de RD y PS en la misma
@@ -12,11 +17,14 @@ import { getStockDisponible, getWipTotalEnCursoDePieza } from "@/lib/data/stock"
  * conjunto diferencie piezas a comprar y a producir". */
 export default async function ConjuntoDeMaquinaPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ configuracionId: string; conjuntoId: string }>;
+  searchParams: Promise<{ ok?: string; error?: string }>;
 }) {
-  const { configuracionId, conjuntoId } = await params;
-  const [configuracion, conjunto] = await Promise.all([getConfiguracion(configuracionId), getConjunto(conjuntoId)]);
+  const [{ configuracionId, conjuntoId }, { ok, error }] = await Promise.all([params, searchParams]);
+  const [configuracion, conjunto, usuario] = await Promise.all([getConfiguracion(configuracionId), getConjunto(conjuntoId), getUsuarioActual()]);
+  const editable = puedeEditarMaestros(usuario.rol);
   if (!configuracion || !conjunto) notFound();
 
   const piezas = await getPiezasPorConfiguracionYConjunto(configuracionId, conjuntoId);
@@ -45,8 +53,59 @@ export default async function ConjuntoDeMaquinaPage({
         descripcion={`${conjunto.codigo} · ${piezas.length} pieza${piezas.length === 1 ? "" : "s"}: ${aProducir.length} a producir y ${aComprar.length} a comprar. Tocá una pieza para ver o editar su hoja de ruta.`}
       />
 
-      <TablaPiezas titulo="A producir" filas={aProducir} />
-      <TablaPiezas titulo="A comprar" filas={aComprar} />
+      {ok && <Aviso tipo="ok">{ok}</Aviso>}
+      {error && <Aviso tipo="error">{error}</Aviso>}
+
+      {/* Diciembre 2026: alta de una pieza que le falta al conjunto, sin pasar por el Excel. */}
+      {editable && (
+        <details className="tarjeta p-4" open={!!error}>
+          <summary className="cursor-pointer font-semibold text-accent">+ Agregar pieza a este conjunto</summary>
+          <form action={crearPiezaEnConjuntoAction} className="mt-3 grid sm:grid-cols-3 gap-3 text-sm">
+            <input type="hidden" name="configuracionId" value={configuracionId} />
+            <input type="hidden" name="conjuntoId" value={conjuntoId} />
+            <label>
+              Código *
+              <input name="codigo" required placeholder="Ej. PS01PL120s015" className="input block mt-0.5 w-full font-mono" />
+            </label>
+            <label className="sm:col-span-2">
+              Nombre *
+              <input name="nombre" required className="input block mt-0.5 w-full" />
+            </label>
+            <label>
+              ¿Se fabrica o se compra?
+              <select name="tipo" defaultValue="fabricada" className="input block mt-0.5 w-full">
+                <option value="fabricada">Se fabrica</option>
+                <option value="comprada">Se compra hecha</option>
+              </select>
+            </label>
+            <label>
+              Cantidad por máquina *
+              <input name="cantidad" type="number" min={1} defaultValue={1} required className="input block mt-0.5 w-full" />
+            </label>
+            <label>
+              Material
+              <input name="material" className="input block mt-0.5 w-full" />
+            </label>
+            <label>
+              N.º de plano
+              <input name="numeroPlano" className="input block mt-0.5 w-full" />
+            </label>
+            <label>
+              Revisión
+              <input name="revision" placeholder="Ej. A" className="input block mt-0.5 w-full" />
+            </label>
+            <div className="flex items-end">
+              <button className="btn">Agregar pieza</button>
+            </div>
+            <p className="sm:col-span-3 text-xs text-foreground-muted">
+              Si el código ya existe en este conjunto (lo lleva otra máquina), se suma a esta máquina con su hoja de ruta. Después de agregarla se abre su ficha para cargar los pasos.
+            </p>
+          </form>
+        </details>
+      )}
+
+      <TablaPiezas titulo="A producir" filas={aProducir} editable={editable} configuracionId={configuracionId} conjuntoId={conjuntoId} />
+      <TablaPiezas titulo="A comprar" filas={aComprar} editable={editable} configuracionId={configuracionId} conjuntoId={conjuntoId} />
     </div>
   );
 }
@@ -58,7 +117,7 @@ type Fila = {
   wip: number;
 };
 
-function TablaPiezas({ titulo, filas }: { titulo: string; filas: Fila[] }) {
+function TablaPiezas({ titulo, filas, editable, configuracionId, conjuntoId }: { titulo: string; filas: Fila[]; editable: boolean; configuracionId: string; conjuntoId: string }) {
   return (
     <div>
       <h2 className="text-sm font-semibold mb-2">
@@ -76,6 +135,7 @@ function TablaPiezas({ titulo, filas }: { titulo: string; filas: Fila[] }) {
                 <th className="text-right px-4 py-2 font-medium">Stock</th>
                 <th className="text-right px-4 py-2 font-medium">En proceso</th>
                 <th className="text-right px-4 py-2 font-medium">Operaciones</th>
+                {editable && <th className="px-4 py-2" />}
               </tr>
             </thead>
             <tbody>
@@ -87,12 +147,36 @@ function TablaPiezas({ titulo, filas }: { titulo: string; filas: Fila[] }) {
                     </Link>
                     <div className="font-mono text-[13px] text-foreground-muted">{pieza.codigo}</div>
                   </td>
-                  <td className="px-4 py-2.5 text-right tabular-nums text-foreground-muted">{pieza.cantidadNecesaria}</td>
+                  <td className="px-4 py-2.5 text-right tabular-nums text-foreground-muted">
+                    {editable ? (
+                      <form action={actualizarCantidadEnConfiguracionAction} className="inline-flex items-center gap-1 justify-end">
+                        <input type="hidden" name="piezaId" value={pieza.id} />
+                        <input type="hidden" name="configuracionId" value={configuracionId} />
+                        <input type="hidden" name="conjuntoId" value={conjuntoId} />
+                        <input name="cantidad" type="number" min={1} defaultValue={pieza.cantidadNecesaria} className="input py-0.5 w-16 text-right" aria-label="Cantidad por máquina" />
+                        <button className="text-xs text-accent hover:underline">Guardar</button>
+                      </form>
+                    ) : (
+                      pieza.cantidadNecesaria
+                    )}
+                  </td>
                   <td className="px-4 py-2.5 text-right tabular-nums">{stock}</td>
                   <td className="px-4 py-2.5 text-right tabular-nums text-foreground-muted">{wip || "—"}</td>
                   <td className="px-4 py-2.5 text-right tabular-nums text-foreground-muted">
                     {routing.length || <span className="text-rojo-fg">sin datos</span>}
                   </td>
+                  {editable && (
+                    <td className="px-4 py-2.5 text-right">
+                      <form action={quitarPiezaDeConfiguracionAction}>
+                        <input type="hidden" name="piezaId" value={pieza.id} />
+                        <input type="hidden" name="configuracionId" value={configuracionId} />
+                        <input type="hidden" name="conjuntoId" value={conjuntoId} />
+                        <ConfirmarBoton mensaje={`¿Quitar ${pieza.nombre} de esta máquina? La pieza no se borra (queda con su historia, sus órdenes y su stock); sólo deja de ir en esta máquina.`} className="text-xs text-rojo-fg hover:underline">
+                          Quitar
+                        </ConfirmarBoton>
+                      </form>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
