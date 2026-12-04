@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { plural, capitalizar } from "@/lib/formato";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, and, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { configuracion, conjunto, pieza, piezaConfiguracion } from "@/lib/db/schema";
 import { getGrillaTiempos, type PasoGrilla } from "@/lib/data/grilla-tiempos";
@@ -60,7 +60,7 @@ export default async function GrillaTiemposPage({ searchParams }: { searchParams
     .from(conjunto)
     .innerJoin(pieza, eq(pieza.conjuntoId, conjunto.id))
     .innerJoin(piezaConfiguracion, eq(piezaConfiguracion.piezaId, pieza.id))
-    .where(eq(piezaConfiguracion.configuracionId, config.id))
+    .where(and(eq(piezaConfiguracion.configuracionId, config.id), isNull(piezaConfiguracion.archivadaAt)))
     .orderBy(asc(conjunto.codigo));
   const conj = sp.conjunto === "todos" || filtro !== "todas" ? null : conjuntos.find((c) => c.id === sp.conjunto) ?? conjuntos[0];
   const todas = await getGrillaTiempos(config.id, conj?.id);

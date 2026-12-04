@@ -20,7 +20,7 @@
  * - Criterio: la materia prima en stock se identifica por nombre (el material de la pieza igual al artículo
  *   de materia prima, sin importar mayúsculas ni acentos). No hay otro vínculo en los maestros.
  */
-import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, sql, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   pieza, piezaConfiguracion, conjunto, operacion, proceso, stockPieza, reservaStock, articuloStock, proveedor, ordenBorrador, otConjunto, otPieza,
@@ -96,7 +96,7 @@ export async function itemsDeBorrador(b: Pick<OrdenBorrador, "tipo" | "configura
     .select({ piezaId: piezaConfiguracion.piezaId, necesaria: piezaConfiguracion.cantidadNecesaria, conjuntoId: pieza.conjuntoId })
     .from(piezaConfiguracion)
     .innerJoin(pieza, eq(pieza.id, piezaConfiguracion.piezaId))
-    .where(b.tipo === "conjunto" && b.conjuntoId ? and(eq(piezaConfiguracion.configuracionId, b.configuracionId), eq(pieza.conjuntoId, b.conjuntoId)) : eq(piezaConfiguracion.configuracionId, b.configuracionId));
+    .where(and(b.tipo === "conjunto" && b.conjuntoId ? and(eq(piezaConfiguracion.configuracionId, b.configuracionId), eq(pieza.conjuntoId, b.conjuntoId)) : eq(piezaConfiguracion.configuracionId, b.configuracionId), isNull(piezaConfiguracion.archivadaAt)));
   const fuera = new Set(b.excluidas ?? []);
   return filas.filter((f) => !fuera.has(f.piezaId)).map((f) => ({ ...f, necesaria: f.necesaria * k }));
 }

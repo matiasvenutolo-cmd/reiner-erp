@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { getCierreOrden } from "@/lib/data/armado";
 import { registrarControlArmadoAction } from "@/app/actions/armado";
 import { ConfirmarBoton } from "@/components/ui/ConfirmarBoton";
@@ -17,7 +18,13 @@ export async function CierreOrden({ otMaquinaId, puedeRegistrar }: { otMaquinaId
   return (
     <section className={`tarjeta p-5 space-y-4 ${c.completo ? "" : "border-accent"}`}>
       <div>
-        <h2 className="text-lg font-semibold">Cierre de la orden</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg font-semibold">Cierre de la orden</h2>
+          {/* Comentarios 03/12: lista de partes (planos y revisiones) para el registro interno y la trazabilidad. */}
+          <Link href={`/proyectos/${otMaquinaId}/lista-de-partes`} className="btn-secundario btn-sm">
+            Lista de partes para imprimir
+          </Link>
+        </div>
         <p className="text-sm text-foreground-muted">
           {c.completo
             ? "Orden cerrada: el control final está registrado."

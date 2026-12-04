@@ -378,6 +378,8 @@ export const piezaConfiguracion = pgTable(
       .notNull()
       .references(() => configuracion.id),
     cantidadNecesaria: integer("cantidad_necesaria").notNull().default(1),
+    /** Comentarios 03/12: la pieza dejó de usarse en esta máquina; queda como versión anterior (para repuestos). */
+    archivadaAt: timestamp("archivada_at"),
   },
   (t) => [primaryKey({ columns: [t.piezaId, t.configuracionId] })],
 );
@@ -477,6 +479,19 @@ export const movimientoStock = pgTable("movimiento_stock", {
 
 // ── Órdenes de trabajo ───────────────────────────────────────────────────
 
+export type ParteCerrada = {
+  conjuntoCodigo: string;
+  conjuntoNombre: string;
+  codigo: string;
+  nombre: string;
+  cantidad: number;
+  numeroPlano: string | null;
+  revision: string | null;
+  material: string | null;
+  tipo: string;
+  foto: string | null;
+};
+
 export const otMaquina = pgTable("ot_maquina", {
   id: id(),
   codigo: text("codigo").notNull().unique(), // OTM6 (máquina) u OTS6 (suelta)
@@ -497,6 +512,9 @@ export const otMaquina = pgTable("ot_maquina", {
   pais: text("pais").default("Argentina"),
   estado: estadoOtEnum("estado").notNull().default("pendiente"),
   observaciones: text("observaciones"),
+  /** Comentarios 03/12: la lista de partes (piezas, planos y revisiones) tal como quedó al cerrar la orden. */
+  listaPartes: jsonb("lista_partes").$type<ParteCerrada[]>(),
+  listaPartesAt: timestamp("lista_partes_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
   // v2 — proyecto: fecha de entrega comprometida, estado, prioridad, destino y marca de demo.

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { pieza, piezaConfiguracion, operacion, proceso } from "@/lib/db/schema";
 
@@ -22,7 +22,7 @@ export async function getGrillaTiempos(configuracionId: string, conjuntoId?: str
     .select({ id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre, clase: pieza.clase })
     .from(pieza)
     .innerJoin(piezaConfiguracion, eq(piezaConfiguracion.piezaId, pieza.id))
-    .where(conjuntoId ? and(eq(piezaConfiguracion.configuracionId, configuracionId), eq(pieza.conjuntoId, conjuntoId)) : eq(piezaConfiguracion.configuracionId, configuracionId))
+    .where(and(conjuntoId ? and(eq(piezaConfiguracion.configuracionId, configuracionId), eq(pieza.conjuntoId, conjuntoId)) : eq(piezaConfiguracion.configuracionId, configuracionId), isNull(piezaConfiguracion.archivadaAt)))
     .orderBy(asc(pieza.codigo));
   if (!piezas.length) return [];
   const ops = await db

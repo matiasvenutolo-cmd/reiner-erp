@@ -2,6 +2,10 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import Link from "next/link";
 import { PestanasMaestros } from "@/components/ui/PestanasSecciones";
 import { getModelos, getConfiguraciones, contarPiezasPorConfiguracion } from "@/lib/data/maestros";
+import { getUsuarioActual } from "@/lib/session";
+import { puedeEditarMaestros } from "@/lib/permisos";
+import { Aviso } from "@/components/ui/Aviso";
+import { crearMaquinaAction } from "@/app/actions/maestros";
 
 /**
  * Entra por máquina (configuración), no por conjunto — devolución del
@@ -10,12 +14,15 @@ import { getModelos, getConfiguraciones, contarPiezasPorConfiguracion } from "@/
  * de RD y PS en la misma fila; ahora cada máquina tiene su propia página con
  * sus conjuntos y sus piezas.
  */
-export default async function MaestrosPage() {
-  const [modelos, configuraciones, conteo] = await Promise.all([
+export default async function MaestrosPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  const [{ error }, modelos, configuraciones, conteo, usuario] = await Promise.all([
+    searchParams,
     getModelos(),
     getConfiguraciones(),
     contarPiezasPorConfiguracion(),
+    getUsuarioActual(),
   ]);
+  const editable = puedeEditarMaestros(usuario.rol);
 
   return (
     <div className="space-y-6">
@@ -61,6 +68,39 @@ export default async function MaestrosPage() {
           </div>
         ))}
       </div>
+
+      {error && <Aviso tipo="error">{error}</Aviso>}
+
+      {/* Comentarios 03/12: máquina nueva copiando las piezas vigentes de otra; después se ajusta lo que cambia. */}
+      {editable && (
+        <details className="tarjeta p-4" open={!!error}>
+          <summary className="cursor-pointer font-semibold text-accent">+ Nueva máquina</summary>
+          <form action={crearMaquinaAction} className="mt-3 flex flex-wrap items-end gap-3 text-sm">
+            <label>
+              Copiar las piezas de *
+              <select name="desdeId" required className="input block mt-0.5">
+                {configuraciones.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nombre}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Código *
+              <input name="codigo" required placeholder="ej. PS124I" className="input block mt-0.5 w-28 font-mono" />
+            </label>
+            <label>
+              Nombre *
+              <input name="nombre" required placeholder="ej. PS 124 - Instrumentada" className="input block mt-0.5 w-64 max-w-full" />
+            </label>
+            <button type="submit" className="btn">
+              Crear máquina
+            </button>
+          </form>
+          <p className="text-xs text-foreground-muted mt-2">Se crea con las mismas piezas y cantidades (sin las versiones anteriores). Después agregás, archivás o cambiás cantidades en cada conjunto.</p>
+        </details>
+      )}
 
       <p className="text-xs text-foreground-muted">
         Ver el detalle de lo migrado y las asunciones tomadas en{" "}

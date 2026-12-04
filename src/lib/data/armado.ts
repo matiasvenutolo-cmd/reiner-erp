@@ -7,11 +7,11 @@
  * terminadas?") se calcula donde ya se calculaba el estado del conjunto
  * (src/lib/data/ot.ts) — acá sólo se guarda y se lee el control en sí.
  */
-import { and, eq, desc } from "drizzle-orm";
+import { and, eq, desc, inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { controlArmado, procedimiento, usuario, otConjunto, otMaquina, otPieza, stockPieza, reservaStock, movimientoStock, stockConjunto, conjunto, proyectoEvento } from "@/lib/db/schema";
+import { controlArmado, procedimiento, usuario, otConjunto, otMaquina, otPieza, stockPieza, reservaStock, movimientoStock, stockConjunto, conjunto, proyectoEvento, pieza, piezaAdjunto } from "@/lib/db/schema";
 import { getOtMaquinaDetalle } from "./ot";
-import type { Procedimiento } from "@/lib/db/schema";
+import type { Procedimiento, ParteCerrada } from "@/lib/db/schema";
 
 export async function getProcedimientos(): Promise<Procedimiento[]> {
   return db.select().from(procedimiento);
@@ -70,7 +70,10 @@ export async function registrarControlArmado(input: RegistrarControlArmadoInput)
   if (oc) {
     const cierre = await getCierreOrden(oc.otMaquinaId);
     if (cierre.completo) {
-      await db.update(otMaquina).set({ estadoProyecto: "terminado", updatedAt: new Date() }).where(eq(otMaquina.id, oc.otMaquinaId));
+      // Comentarios 03/12: al cerrar queda guardada la lista de partes (planos y revisiones con que salió), para el
+      // registro interno y la trazabilidad, aunque después ingeniería cambie las piezas.
+      const listaPartes = await armarListaPartes(oc.otMaquinaId);
+      await db.update(otMaquina).set({ estadoProyecto: "terminado", listaPartes, listaPartesAt: new Date(), updatedAt: new Date() }).where(eq(otMaquina.id, oc.otMaquinaId));
       await db.insert(proyectoEvento).values({ otMaquinaId: oc.otMaquinaId, tipo: "terminado", texto: "Orden terminada: cierre registrado (control final OK)", usuarioId: input.usuarioId });
     }
   }
@@ -167,4 +170,46 @@ async function entrarConjuntoAlStock(otConjuntoId: string, usuarioId: string): P
       cantidad: 1,
     });
   });
+}
+
+/**
+ * Comentarios 03/12 — lista de partes de la orden: cada pieza con su n.º de plano, revisión, material y foto. Al
+ * cerrar la orden se guarda tal cual (ot_maquina.lista_partes); antes de cerrarla se arma con los datos de hoy.
+ * El campo foto guarda el pathname del archivo (se arma la URL al mostrarlo).
+ */
+export async function armarListaPartes(otMaquinaId: string): Promise<ParteCerrada[]> {
+  const filas = await db
+    .select({ oc: otConjunto, conj: conjunto, op: otPieza, p: pieza })
+    .from(otPieza)
+    .innerJoin(otConjunto, eq(otConjunto.id, otPieza.otConjuntoId))
+    .innerJoin(pieza, eq(pieza.id, otPieza.piezaId))
+    .leftJoin(conjunto, eq(conjunto.id, otConjunto.conjuntoId))
+    .where(eq(otConjunto.otMaquinaId, otMaquinaId));
+  const ids = [...new Set(filas.map((f) => f.p.id))];
+  const fotos = ids.length
+    ? await db.select({ piezaId: piezaAdjunto.piezaId, pathname: piezaAdjunto.pathname }).from(piezaAdjunto).where(and(inArray(piezaAdjunto.piezaId, ids), eq(piezaAdjunto.tipo, "foto"))).orderBy(desc(piezaAdjunto.createdAt))
+    : [];
+  const fotoDe = new Map<string, string>();
+  for (const f of fotos) if (!fotoDe.has(f.piezaId)) fotoDe.set(f.piezaId, f.pathname);
+  // La misma pieza dos veces en un conjunto (por ejemplo, sumada como pieza suelta) va en una sola fila.
+  const unicas = new Map<string, ParteCerrada>();
+  for (const f of filas) {
+    const k = `${f.oc.id}|${f.p.id}`;
+    const ya = unicas.get(k);
+    if (ya) ya.cantidad += f.op.cantidadNecesaria;
+    else
+      unicas.set(k, {
+      conjuntoCodigo: f.conj?.codigo ?? f.oc.codigo,
+      conjuntoNombre: f.conj?.nombre ?? "",
+      codigo: f.p.codigo,
+      nombre: f.p.nombre,
+      cantidad: f.op.cantidadNecesaria,
+      numeroPlano: f.p.numeroPlano,
+      revision: f.p.revision,
+      material: f.op.material ?? f.p.material,
+      tipo: f.p.clase === "fabricada" ? "Se fabrica" : "Se compra",
+      foto: fotoDe.get(f.p.id) ?? f.p.fotoPathname ?? null,
+      });
+  }
+  return [...unicas.values()].sort((a, b) => a.conjuntoCodigo.localeCompare(b.conjuntoCodigo) || a.codigo.localeCompare(b.codigo));
 }

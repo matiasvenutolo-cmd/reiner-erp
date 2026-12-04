@@ -21,7 +21,7 @@
  * estaba en curso antes de este sistema) — a confirmar con Julián/Horacio
  * antes de eliminar la tabla del todo (ver pregunta abierta en el backlog).
  */
-import { asc, eq, and, inArray, isNotNull, lt, gt, sql } from "drizzle-orm";
+import { asc, eq, and, inArray, isNotNull, lt, gt, sql, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   reservaStock,
@@ -49,7 +49,7 @@ async function piezaIdsDeConfiguracion(configuracionId: string): Promise<Set<str
   const filas = await db
     .select({ piezaId: piezaConfiguracion.piezaId })
     .from(piezaConfiguracion)
-    .where(eq(piezaConfiguracion.configuracionId, configuracionId));
+    .where(and(eq(piezaConfiguracion.configuracionId, configuracionId), isNull(piezaConfiguracion.archivadaAt)));
   return new Set(filas.map((f) => f.piezaId));
 }
 

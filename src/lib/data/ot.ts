@@ -338,7 +338,8 @@ export async function generarOrdenSuelta(input: NuevaOrdenSueltaInput): Promise<
   if (existente) throw new Error(`Ya existe una orden suelta con la referencia "${input.referencia}" (${codigoOrden})`);
 
   const conjuntoId = input.tipo === "conjunto" ? input.conjuntoId : undefined;
-  const piezasConfig = await getPiezasPorConfiguracion(input.configuracionId);
+  // Comentarios 03/12: una pieza suelta puede ser una versión anterior (repuesto); un conjunto, sólo lo vigente.
+  const piezasConfig = (await getPiezasPorConfiguracion(input.configuracionId, { incluirArchivadas: input.tipo === "pieza" })).filter((p) => input.tipo === "pieza" || !p.archivadaAt);
   const piezaSuelta = input.tipo === "pieza" ? piezasConfig.find((p) => p.id === input.piezaId) : undefined;
   if (input.tipo === "pieza" && !piezaSuelta) throw new Error("Esa pieza no aplica a la máquina elegida.");
   const conjuntoIdFinal = conjuntoId ?? piezaSuelta!.conjuntoId;

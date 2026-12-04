@@ -1,15 +1,29 @@
 import { PageHeader } from "@/components/ui/PageHeader";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getConfiguracion, getResumenConjuntosDeConfiguracion } from "@/lib/data/maestros";
+import { getConfiguracion, getResumenConjuntosDeConfiguracion, getConjuntosSinPiezas, siguienteCodigoConjunto } from "@/lib/data/maestros";
+import { getUsuarioActual } from "@/lib/session";
+import { puedeEditarMaestros } from "@/lib/permisos";
+import { Aviso } from "@/components/ui/Aviso";
+import { crearConjuntoAction, renombrarMaquinaAction } from "@/app/actions/maestros";
 
-export default async function ConfiguracionPage({ params }: { params: Promise<{ configuracionId: string }> }) {
-  const { configuracionId } = await params;
-  const [configuracion, conjuntos] = await Promise.all([
+export default async function ConfiguracionPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ configuracionId: string }>;
+  searchParams: Promise<{ ok?: string; error?: string }>;
+}) {
+  const [{ configuracionId }, { ok, error }] = await Promise.all([params, searchParams]);
+  const [configuracion, conjuntos, sinPiezas, usuario, codigoSugerido] = await Promise.all([
     getConfiguracion(configuracionId),
     getResumenConjuntosDeConfiguracion(configuracionId),
+    getConjuntosSinPiezas(configuracionId),
+    getUsuarioActual(),
+    siguienteCodigoConjunto(),
   ]);
   if (!configuracion) notFound();
+  const editable = puedeEditarMaestros(usuario.rol);
 
   return (
     <div className="space-y-6">
@@ -18,6 +32,23 @@ export default async function ConfiguracionPage({ params }: { params: Promise<{ 
         titulo={configuracion.nombre}
         descripcion={`${configuracion.codigo} · elegí un conjunto para ver sus piezas.`}
       />
+
+      {ok && <Aviso tipo="ok">{ok}</Aviso>}
+      {error && <Aviso tipo="error">{error}</Aviso>}
+
+      {/* Comentarios 03/12: ingeniería renombra la máquina (el código queda fijo). */}
+      {editable && (
+        <form action={renombrarMaquinaAction} className="flex flex-wrap items-end gap-2 text-sm">
+          <input type="hidden" name="configuracionId" value={configuracionId} />
+          <label>
+            <span className="block text-xs font-medium text-foreground-muted mb-1">Nombre de la máquina</span>
+            <input name="nombre" defaultValue={configuracion.nombre} required className="input w-64 max-w-full" />
+          </label>
+          <button type="submit" className="text-sm text-accent hover:underline px-1 py-2">
+            Guardar
+          </button>
+        </form>
+      )}
 
       <div className="tarjeta overflow-hidden">
         <table className="w-full text-sm">
@@ -52,6 +83,41 @@ export default async function ConfiguracionPage({ params }: { params: Promise<{ 
           </tbody>
         </table>
       </div>
+
+      {sinPiezas.length > 0 && (
+        <p className="text-sm text-foreground-muted">
+          Conjuntos sin piezas en esta máquina:{" "}
+          {sinPiezas.map((c, i) => (
+            <span key={c.id}>
+              {i > 0 && " · "}
+              <Link href={`/maestros/${configuracionId}/${c.id}`} className="text-accent hover:underline">
+                {c.codigo} {c.nombre}
+              </Link>
+            </span>
+          ))}
+        </p>
+      )}
+
+      {/* Comentarios 03/12: conjunto nuevo; después se le agregan las piezas desde su página. */}
+      {editable && (
+        <details className="tarjeta p-4" open={!!error}>
+          <summary className="cursor-pointer font-semibold text-accent">+ Nuevo conjunto</summary>
+          <form action={crearConjuntoAction} className="mt-3 flex flex-wrap items-end gap-3 text-sm">
+            <input type="hidden" name="configuracionId" value={configuracionId} />
+            <label>
+              Código *
+              <input name="codigo" required defaultValue={codigoSugerido} className="input block mt-0.5 w-24 font-mono" />
+            </label>
+            <label>
+              Nombre *
+              <input name="nombre" required className="input block mt-0.5 w-64 max-w-full" />
+            </label>
+            <button type="submit" className="btn">
+              Crear conjunto
+            </button>
+          </form>
+        </details>
+      )}
     </div>
   );
 }

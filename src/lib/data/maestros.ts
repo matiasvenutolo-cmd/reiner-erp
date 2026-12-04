@@ -7,7 +7,7 @@
  * un array en memoria cargado de fixtures JSON — la firma de cada función
  * no cambió, así que ninguna pantalla tuvo que tocarse (ver docs/01 §6).
  */
-import { and, eq, inArray, asc, desc, or, sql } from "drizzle-orm";
+import { and, eq, inArray, asc, desc, or, sql, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   modelo,
@@ -86,16 +86,20 @@ export async function getProceso(id: string): Promise<Proceso | undefined> {
   return row;
 }
 
-/** Piezas que aplican a una configuración dada, con su cantidad necesaria. */
+/**
+ * Piezas que aplican a una configuración dada, con su cantidad necesaria. Comentarios 03/12: sin las versiones
+ * anteriores (archivadas), salvo que se pidan (para elegir un repuesto).
+ */
 export async function getPiezasPorConfiguracion(
   configuracionId: string,
-): Promise<(Pieza & { cantidadNecesaria: number })[]> {
+  opciones: { incluirArchivadas?: boolean } = {},
+): Promise<(Pieza & { cantidadNecesaria: number; archivadaAt: Date | null })[]> {
   const rows = await db
-    .select({ pieza, cantidadNecesaria: piezaConfiguracion.cantidadNecesaria })
+    .select({ pieza, cantidadNecesaria: piezaConfiguracion.cantidadNecesaria, archivadaAt: piezaConfiguracion.archivadaAt })
     .from(piezaConfiguracion)
     .innerJoin(pieza, eq(pieza.id, piezaConfiguracion.piezaId))
-    .where(eq(piezaConfiguracion.configuracionId, configuracionId));
-  return rows.map((r) => ({ ...r.pieza, cantidadNecesaria: r.cantidadNecesaria }));
+    .where(opciones.incluirArchivadas ? eq(piezaConfiguracion.configuracionId, configuracionId) : and(eq(piezaConfiguracion.configuracionId, configuracionId), isNull(piezaConfiguracion.archivadaAt)));
+  return rows.map((r) => ({ ...r.pieza, cantidadNecesaria: r.cantidadNecesaria, archivadaAt: r.archivadaAt }));
 }
 
 export async function getPiezasPorConjunto(conjuntoId: string, modeloId?: string): Promise<Pieza[]> {
@@ -109,7 +113,7 @@ export async function getPiezasPorConjunto(conjuntoId: string, modeloId?: string
     .from(pieza)
     .innerJoin(piezaConfiguracion, eq(piezaConfiguracion.piezaId, pieza.id))
     .innerJoin(configuracion, eq(configuracion.id, piezaConfiguracion.configuracionId))
-    .where(eq(pieza.conjuntoId, conjuntoId));
+    .where(and(eq(pieza.conjuntoId, conjuntoId), isNull(piezaConfiguracion.archivadaAt)));
   const filtradas = rows.map((r) => r.pieza);
   const vistos = new Set<string>();
   const unicas: Pieza[] = [];
@@ -331,7 +335,7 @@ async function getPiezasPorModelo(modeloId: string): Promise<Pieza[]> {
     .from(pieza)
     .innerJoin(piezaConfiguracion, eq(piezaConfiguracion.piezaId, pieza.id))
     .innerJoin(configuracion, eq(configuracion.id, piezaConfiguracion.configuracionId))
-    .where(eq(configuracion.modeloId, modeloId));
+    .where(and(eq(configuracion.modeloId, modeloId), isNull(piezaConfiguracion.archivadaAt)));
   const vistos = new Set<string>();
   const unicas: Pieza[] = [];
   for (const r of rows) {
@@ -582,4 +586,116 @@ export async function getCambiosPieza(piezaId: string) {
 export async function describirOperacion(operacionId: string): Promise<string> {
   const [o] = await db.select({ secuencia: operacion.secuencia, proceso: proceso.nombre }).from(operacion).innerJoin(proceso, eq(proceso.id, operacion.procesoId)).where(eq(operacion.id, operacionId));
   return o ? `paso ${o.secuencia} · ${o.proceso}` : "un paso";
+}
+
+/**
+ * Comentarios 03/12 — piezas que dejan de usarse: quedan archivadas como versión anterior de esa máquina. No entran
+ * en órdenes nuevas de la máquina, pero conservan plano, revisión e historial, y se pueden pedir como repuesto.
+ */
+export async function archivarPiezaEnConfiguracion(piezaId: string, configuracionId: string, usuarioId: string): Promise<void> {
+  await db
+    .update(piezaConfiguracion)
+    .set({ archivadaAt: new Date() })
+    .where(and(eq(piezaConfiguracion.piezaId, piezaId), eq(piezaConfiguracion.configuracionId, configuracionId)));
+  await registrarCambioPieza(piezaId, usuarioId, `Archivada como versión anterior en la máquina ${await nombreMaquina(configuracionId)}`);
+}
+
+export async function restaurarPiezaEnConfiguracion(piezaId: string, configuracionId: string, usuarioId: string): Promise<void> {
+  await db
+    .update(piezaConfiguracion)
+    .set({ archivadaAt: null })
+    .where(and(eq(piezaConfiguracion.piezaId, piezaId), eq(piezaConfiguracion.configuracionId, configuracionId)));
+  await registrarCambioPieza(piezaId, usuarioId, `Vuelve a ser vigente en la máquina ${await nombreMaquina(configuracionId)}`);
+}
+
+// ── Comentarios 03/12: ingeniería edita conjuntos y máquinas ─────────────────
+
+const slug = (t: string) =>
+  t
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+/** El próximo código libre de conjunto (C25, C26…). */
+export async function siguienteCodigoConjunto(): Promise<string> {
+  const filas = await db.select({ codigo: conjunto.codigo }).from(conjunto);
+  const n = Math.max(0, ...filas.map((f) => Number(/^C(\d+)$/.exec(f.codigo)?.[1] ?? 0)));
+  return `C${String(n + 1).padStart(2, "0")}`;
+}
+
+/** Conjunto nuevo para el modelo de la máquina (PS o RD). Devuelve su id. */
+export async function crearConjunto(input: { codigo: string; nombre: string; configuracionId: string }): Promise<string> {
+  const codigo = input.codigo.trim().toUpperCase();
+  const nombre = input.nombre.trim();
+  if (!codigo || !nombre) throw new Error("Completá el código y el nombre del conjunto.");
+  const config = await getConfiguracion(input.configuracionId);
+  if (!config) throw new Error("Máquina inexistente.");
+  const [mismoCodigo] = await db.select({ nombre: conjunto.nombre }).from(conjunto).where(eq(conjunto.codigo, codigo));
+  if (mismoCodigo) throw new Error(`El código ${codigo} ya es del conjunto ${mismoCodigo.nombre}.`);
+  const base = slug(nombre) || slug(codigo);
+  let id = base;
+  for (let i = 2; (await db.select({ id: conjunto.id }).from(conjunto).where(eq(conjunto.id, id))).length; i++) id = `${base}-${i}`;
+  const [{ max }] = await db.select({ max: sql<number>`coalesce(max(${conjunto.orden}) filter (where ${conjunto.orden} < 999), 0)` }).from(conjunto);
+  await db.transaction(async (tx) => {
+    await tx.insert(conjunto).values({ id, codigo, nombre, orden: Number(max) + 1 });
+    await tx.insert(conjuntoModelo).values({ conjuntoId: id, modeloId: config.modeloId });
+  });
+  return id;
+}
+
+export async function renombrarConjunto(id: string, nombre: string): Promise<void> {
+  if (!nombre.trim()) throw new Error("El nombre no puede quedar vacío.");
+  await db.update(conjunto).set({ nombre: nombre.trim() }).where(eq(conjunto.id, id));
+}
+
+/** Conjuntos del modelo de la máquina que todavía no tienen piezas en ella (por ejemplo, uno recién creado). */
+export async function getConjuntosSinPiezas(configuracionId: string): Promise<Conjunto[]> {
+  const config = await getConfiguracion(configuracionId);
+  if (!config) return [];
+  const [delModelo, piezas] = await Promise.all([getConjuntos(config.modeloId), getPiezasPorConfiguracion(configuracionId)]);
+  const conPiezas = new Set(piezas.map((p) => p.conjuntoId));
+  return delModelo.filter((c) => !conPiezas.has(c.id));
+}
+
+/**
+ * Máquina nueva copiando otra: mismos datos de montaje y las mismas piezas vigentes con sus cantidades (las
+ * versiones anteriores no se copian). Después ingeniería ajusta lo que cambia. Devuelve su id.
+ */
+export async function crearMaquinaCopiando(input: { desdeId: string; codigo: string; nombre: string }): Promise<string> {
+  const codigo = input.codigo.trim().toUpperCase();
+  const nombre = input.nombre.trim();
+  if (!codigo || !nombre) throw new Error("Completá el código y el nombre de la máquina.");
+  const desde = await getConfiguracion(input.desdeId);
+  if (!desde) throw new Error("Elegí la máquina a copiar.");
+  const [mismoCodigo] = await db.select({ nombre: configuracion.nombre }).from(configuracion).where(eq(configuracion.codigo, codigo));
+  if (mismoCodigo) throw new Error(`El código ${codigo} ya es de la máquina ${mismoCodigo.nombre}.`);
+  const base = slug(codigo).replace(/-/g, "");
+  let id = base;
+  for (let i = 2; (await db.select({ id: configuracion.id }).from(configuracion).where(eq(configuracion.id, id))).length; i++) id = `${base}-${i}`;
+  await db.transaction(async (tx) => {
+    await tx.insert(configuracion).values({
+      id,
+      modeloId: desde.modeloId,
+      codigo,
+      variante: desde.variante,
+      instrumentacion: desde.instrumentacion,
+      nombre,
+      montajeFinalDias: desde.montajeFinalDias,
+      margenMontajeDias: desde.margenMontajeDias,
+      montajeOrigen: desde.montajeOrigen,
+    });
+    const piezas = await tx
+      .select({ piezaId: piezaConfiguracion.piezaId, cantidadNecesaria: piezaConfiguracion.cantidadNecesaria })
+      .from(piezaConfiguracion)
+      .where(and(eq(piezaConfiguracion.configuracionId, desde.id), isNull(piezaConfiguracion.archivadaAt)));
+    if (piezas.length) await tx.insert(piezaConfiguracion).values(piezas.map((p) => ({ ...p, configuracionId: id })));
+  });
+  return id;
+}
+
+export async function renombrarMaquina(id: string, nombre: string): Promise<void> {
+  if (!nombre.trim()) throw new Error("El nombre no puede quedar vacío.");
+  await db.update(configuracion).set({ nombre: nombre.trim() }).where(eq(configuracion.id, id));
 }

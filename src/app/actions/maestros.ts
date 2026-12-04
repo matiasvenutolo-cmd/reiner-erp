@@ -23,12 +23,19 @@ import {
   crearPiezaEnConjunto,
   actualizarCantidadEnConfiguracion,
   quitarPiezaDeConfiguracion,
+  archivarPiezaEnConfiguracion,
+  crearConjunto,
+  renombrarConjunto,
+  crearMaquinaCopiando,
+  renombrarMaquina,
+  restaurarPiezaEnConfiguracion,
   registrarCambioPieza,
   describirOperacion,
 } from "@/lib/data/maestros";
 import { subirAdjunto, eliminarAdjunto } from "@/lib/blob";
 import { puedeEditarMaestros } from "@/lib/permisos";
 import { entrarAlPlanSolas } from "@/lib/data/entrada-plan";
+import { siguienteRevision } from "@/lib/revision";
 
 /** Un rechazo esperable (ej. borrar un paso ya trabajado) vuelve a la ficha con el motivo, no a una pantalla de error. */
 async function conErrorEnPieza(piezaId: string, fn: () => Promise<void>) {
@@ -72,8 +79,10 @@ export async function actualizarMaterialAction(formData: FormData) {
 export async function actualizarRevisionAction(formData: FormData) {
   const u = await exigirEditorMaestros();
   const piezaId = String(formData.get("piezaId") ?? "");
-  const revision = String(formData.get("revision") ?? "").trim();
+  const revision = String(formData.get("revision") ?? "").replace(/\s+/g, "").toUpperCase();
   if (!piezaId) throw new Error("Falta la pieza.");
+  // Comentarios 03/12: la revisión es letra + número (A1, A2, B1…).
+  if (revision && !/^[A-Z]\d+$/.test(revision)) redirect(`/maestros/pieza/${piezaId}?error=${encodeURIComponent("La revisión va con una letra y un número, por ejemplo A1, A2 o B1.")}`);
 
   const antes = await getPieza(piezaId);
   await actualizarRevisionPieza(piezaId, revision);
@@ -254,6 +263,8 @@ export async function crearPiezaEnConjuntoAction(formData: FormData) {
   const conjuntoId = String(formData.get("conjuntoId") ?? "");
   const volver = `/maestros/${configuracionId}/${conjuntoId}`;
   const t = (k: string) => String(formData.get(k) ?? "").trim();
+  const revision = t("revision").replace(/\s+/g, "").toUpperCase();
+  if (revision && !/^[A-Z]\d+$/.test(revision)) redirect(`${volver}?error=${encodeURIComponent("La revisión va con una letra y un número, por ejemplo A1.")}`);
   let piezaId: string;
   try {
     const r = await crearPiezaEnConjunto(
@@ -264,7 +275,7 @@ export async function crearPiezaEnConjuntoAction(formData: FormData) {
         cantidad: Number(t("cantidad") || "1"),
         material: t("material") || null,
         numeroPlano: t("numeroPlano") || null,
-        revision: t("revision") || null,
+        revision: revision || null,
         conjuntoId,
         configuracionId,
       },
@@ -308,4 +319,99 @@ export async function quitarPiezaDeConfiguracionAction(formData: FormData) {
   }
   revalidatePath("/maestros", "layout");
   redirect(error ? `${volver}?error=${encodeURIComponent(error)}` : `${volver}?ok=${encodeURIComponent("Pieza quitada de esta máquina. La pieza no se borra: queda con su historia.")}`);
+}
+
+/** Comentarios 03/12: archivar como versión anterior (reemplaza a "Quitar") y volverla a hacer vigente. */
+export async function archivarPiezaEnConfiguracionAction(formData: FormData) {
+  const u = await exigirEditorMaestros();
+  const piezaId = String(formData.get("piezaId") ?? "");
+  const configuracionId = String(formData.get("configuracionId") ?? "");
+  const conjuntoId = String(formData.get("conjuntoId") ?? "");
+  const restaurar = formData.get("restaurar") === "1";
+  if (restaurar) await restaurarPiezaEnConfiguracion(piezaId, configuracionId, u.id);
+  else await archivarPiezaEnConfiguracion(piezaId, configuracionId, u.id);
+  revalidatePath("/maestros", "layout");
+  redirect(`/maestros/${configuracionId}/${conjuntoId}?ok=${encodeURIComponent(restaurar ? "La pieza vuelve a ser vigente en esta máquina." : "Pieza archivada como versión anterior: no entra en órdenes nuevas, se puede pedir como repuesto.")}`);
+}
+
+/**
+ * Comentarios 03/12 — nueva versión de la pieza. Cambio de número (A1 → A2): no afecta a otras piezas del conjunto
+ * (por ejemplo, un material distinto por proveedor). Cambio de letra (A2 → B1): afecta a otras piezas del conjunto.
+ */
+export async function nuevaVersionPiezaAction(formData: FormData) {
+  const u = await exigirEditorMaestros();
+  const piezaId = String(formData.get("piezaId") ?? "");
+  const tipo = formData.get("tipo") === "letra" ? "letra" : "numero";
+  const motivo = String(formData.get("motivo") ?? "").trim();
+  const antes = await getPieza(piezaId);
+  if (!antes) throw new Error("Pieza inexistente.");
+  const volver = `/maestros/pieza/${piezaId}`;
+
+  const actual = antes.revision ?? "";
+  const nueva = siguienteRevision(actual, tipo);
+  if (!nueva) redirect(`${volver}?error=${encodeURIComponent("La revisión ya está en la letra Z.")}`);
+
+  await actualizarRevisionPieza(piezaId, nueva);
+  const que = tipo === "letra" ? "cambio de letra: afecta a otras piezas del conjunto" : "cambio de número: no afecta a otras piezas del conjunto";
+  await registrarCambioPieza(piezaId, u.id, `Nueva versión ${actual || "—"} → ${nueva} (${que})${motivo ? `: ${motivo}` : ""}`);
+  revalidatePath("/maestros", "layout");
+  redirect(
+    `${volver}?ok=${encodeURIComponent(
+      tipo === "letra"
+        ? `Revisión ${nueva}. Como el cambio afecta a otras piezas del conjunto, revisá y subí también la versión de esas piezas.`
+        : `Revisión ${nueva}.`,
+    )}`,
+  );
+}
+
+// Comentarios 03/12: ingeniería crea y renombra conjuntos y máquinas.
+const msj = (e: unknown, def: string) => encodeURIComponent(e instanceof Error ? e.message : def);
+
+export async function crearConjuntoAction(formData: FormData) {
+  await exigirEditorMaestros();
+  const configuracionId = String(formData.get("configuracionId") ?? "");
+  let id: string;
+  try {
+    id = await crearConjunto({ codigo: String(formData.get("codigo") ?? ""), nombre: String(formData.get("nombre") ?? ""), configuracionId });
+  } catch (e) {
+    redirect(`/maestros/${configuracionId}?error=${msj(e, "No se pudo crear el conjunto.")}`);
+  }
+  revalidatePath("/maestros", "layout");
+  redirect(`/maestros/${configuracionId}/${id}?ok=${encodeURIComponent("Conjunto creado. Agregale sus piezas.")}`);
+}
+
+export async function renombrarConjuntoAction(formData: FormData) {
+  await exigirEditorMaestros();
+  const volver = String(formData.get("volver") ?? "/maestros");
+  try {
+    await renombrarConjunto(String(formData.get("conjuntoId") ?? ""), String(formData.get("nombre") ?? ""));
+  } catch (e) {
+    redirect(`${volver}?error=${msj(e, "No se pudo renombrar.")}`);
+  }
+  revalidatePath("/maestros", "layout");
+  redirect(volver);
+}
+
+export async function crearMaquinaAction(formData: FormData) {
+  await exigirEditorMaestros();
+  let id: string;
+  try {
+    id = await crearMaquinaCopiando({ desdeId: String(formData.get("desdeId") ?? ""), codigo: String(formData.get("codigo") ?? ""), nombre: String(formData.get("nombre") ?? "") });
+  } catch (e) {
+    redirect(`/maestros?error=${msj(e, "No se pudo crear la máquina.")}`);
+  }
+  revalidatePath("/", "layout");
+  redirect(`/maestros/${id}?ok=${encodeURIComponent("Máquina creada con las piezas de la que copiaste. Ajustá lo que cambia.")}`);
+}
+
+export async function renombrarMaquinaAction(formData: FormData) {
+  await exigirEditorMaestros();
+  const id = String(formData.get("configuracionId") ?? "");
+  try {
+    await renombrarMaquina(id, String(formData.get("nombre") ?? ""));
+  } catch (e) {
+    redirect(`/maestros/${id}?error=${msj(e, "No se pudo renombrar.")}`);
+  }
+  revalidatePath("/", "layout");
+  redirect(`/maestros/${id}`);
 }

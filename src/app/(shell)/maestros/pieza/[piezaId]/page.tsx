@@ -15,6 +15,7 @@ import {
 import {
   actualizarMaterialAction,
   actualizarRevisionAction,
+  nuevaVersionPiezaAction,
   actualizarNumeroPlanoAction,
   actualizarStockMinimoAction,
   agregarOperacionAction,
@@ -31,6 +32,7 @@ import { getCentrosTrabajo } from "@/lib/data/produccion";
 import { urlDeAdjunto } from "@/lib/blob";
 import { getUsuarioActual } from "@/lib/session";
 import { puedeEditarMaestros } from "@/lib/permisos";
+import { siguienteRevision } from "@/lib/revision";
 import { FichaPlanificacion } from "@/components/v2/FichaPlanificacion";
 
 const TIPO_ADJUNTO_LABEL: Record<string, string> = {
@@ -102,7 +104,7 @@ export default async function PiezaPage({
             <input type="hidden" name="piezaId" value={pieza.id} />
             <label className="block">
               <span className="block text-xs font-medium text-foreground-muted mb-1">Revisión</span>
-              <input name="revision" defaultValue={pieza.revision ?? ""} placeholder="ej. Rev. 3" className="input w-28" />
+              <input name="revision" defaultValue={pieza.revision ?? ""} placeholder="ej. A1" className="input w-20" />
             </label>
             <button type="submit" className="text-sm text-accent hover:underline px-1 py-2">
               Guardar
@@ -127,6 +129,25 @@ export default async function PiezaPage({
             <button type="submit" className="text-sm text-accent hover:underline px-1 py-2">
               Guardar
             </button>
+          </form>
+          {/* Comentarios 03/12: número = no afecta a otras piezas del conjunto; letra = sí las afecta. */}
+          <form action={nuevaVersionPiezaAction} className="flex flex-wrap items-end gap-2 basis-full border-t border-border pt-3">
+            <input type="hidden" name="piezaId" value={pieza.id} />
+            <label className="block">
+              <span className="block text-xs font-medium text-foreground-muted mb-1">Nueva versión · qué cambió (opcional)</span>
+              <input name="motivo" placeholder="ej. material por proveedor" className="input w-72 max-w-full" />
+            </label>
+            <button type="submit" name="tipo" value="numero" className="btn-secundario btn-sm">
+              Subir número ({pieza.revision || "—"} → {siguienteRevision(pieza.revision, "numero")})
+            </button>
+            {siguienteRevision(pieza.revision, "letra") && (
+              <button type="submit" name="tipo" value="letra" className="btn-secundario btn-sm">
+                Subir letra ({pieza.revision || "—"} → {siguienteRevision(pieza.revision, "letra")})
+              </button>
+            )}
+            <span className="text-xs text-foreground-muted basis-full">
+              Número: el cambio no afecta a otras piezas del conjunto (por ejemplo, el material según el proveedor). Letra: afecta a otras piezas del conjunto.
+            </span>
           </form>
         </div>
       ) : (
