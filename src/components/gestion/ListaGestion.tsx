@@ -16,6 +16,7 @@ const ESTADO: Record<EstadoGestion, { label: string; clase: string; fila: string
   sin_asignar: { label: "Sin asignar", clase: "bg-naranja-bg text-naranja-fg", fila: "" },
   asignada: { label: "Lista para producir", clase: "bg-accent text-accent-foreground", fila: "bg-accent-soft" },
   en_curso: { label: "Produciendo", clase: "bg-verde text-white", fila: "bg-verde-bg" },
+  pausada: { label: "Pausada", clase: "bg-naranja text-white", fila: "bg-naranja-bg" },
   espera: { label: "Espera paso anterior", clase: "bg-white/70 text-gris-fg", fila: "bg-gris-bg" },
   afuera: { label: "Enviado", clase: "bg-accent-soft text-accent-hover", fila: "" },
   para_mandar: { label: "Para mandar", clase: "bg-naranja-bg text-naranja-fg", fila: "" },
@@ -209,7 +210,7 @@ export function ListaGestion({ titulo, filas, operarios, centros, ordenable, ter
                   <td className="px-2 py-2 text-right tabular-nums">{interno ? f.horas.toLocaleString("es-AR", { maximumFractionDigits: 1 }) : "—"}</td>
                   <td className="px-2 py-2">
                     {interno ? (
-                      <select value={operarioId ?? ""} disabled={pendiente || f.estado === "en_curso"} onChange={(e) => asignar([f.clave], e.target.value || null)} className="input py-1 w-auto min-w-28">
+                      <select value={operarioId ?? ""} disabled={pendiente || f.estado === "en_curso" || f.estado === "pausada"} onChange={(e) => asignar([f.clave], e.target.value || null)} className="input py-1 w-auto min-w-28">
                         <option value="">— Sin asignar —</option>
                         {fueraDeLista && <option value={fueraDeLista.id}>{fueraDeLista.nombre} (otro centro)</option>}
                         {opciones.map((o) => (
@@ -231,6 +232,7 @@ export function ListaGestion({ titulo, filas, operarios, centros, ordenable, ter
                     </span>
                     {estado === "afuera" && f.vuelta && <div className="text-xs text-foreground-muted mt-0.5">vuelve el {fechaCorta(f.vuelta, hoy)}</div>}
                     {f.motivo && estado === "trabada" && <div className="text-xs text-rojo-fg mt-0.5">{f.motivo}</div>}
+                    {f.motivo && estado === "pausada" && <div className="text-xs text-naranja-fg mt-0.5">{f.motivo}</div>}
                     {/* Mejoras 22/11: lo que salió mal se decide también acá, en el centro donde quedó trabado. */}
                     {f.desvioId && (
                       <div className="flex flex-wrap gap-1.5 mt-1">

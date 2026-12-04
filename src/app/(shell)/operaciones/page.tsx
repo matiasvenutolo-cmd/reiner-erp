@@ -1,7 +1,8 @@
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Aviso } from "@/components/ui/Aviso";
 import { getCentrosConUso, getTiposOperacion } from "@/lib/data/operaciones";
-import { crearCentroAction, renombrarCentroAction, eliminarCentroAction } from "@/app/actions/operaciones";
+import { crearCentroAction, renombrarCentroAction, eliminarCentroAction, crearProcesoAction, renombrarProcesoAction, eliminarProcesoAction } from "@/app/actions/operaciones";
+import { ConfirmarBoton } from "@/components/ui/ConfirmarBoton";
 import { DestinoOperacionSelect } from "@/components/DestinoOperacionSelect";
 import { getUsuarioActual } from "@/lib/session";
 import { puedeEditarMaestros } from "@/lib/permisos";
@@ -114,7 +115,7 @@ export default async function OperacionesPage({ searchParams }: { searchParams: 
       </section>
 
       <section>
-        <h2 className="text-base font-semibold mb-1">Operaciones: dónde se hacen por defecto</h2>
+        <h2 className="text-base font-semibold mb-1">Procesos: dónde se hace cada uno por defecto</h2>
         <p className="text-xs text-foreground-muted mb-2">
           Sin centro asignado, la operación no entra en ninguna cola ni se puede planificar: aparece como &ldquo;Asignar centro de
           trabajo&rdquo;. Si es tercerizada, va a Tercerizados para juntarla y mandarla con remito.
@@ -127,13 +128,25 @@ export default async function OperacionesPage({ searchParams }: { searchParams: 
                 <th className="text-left px-4 py-2 font-medium">Operación</th>
                 <th className="text-right px-4 py-2 font-medium">En hojas de ruta</th>
                 <th className="text-left px-4 py-2 font-medium">Se hace en</th>
+                {editable && <th className="px-4 py-2" />}
               </tr>
             </thead>
             <tbody>
               {tipos.map((t) => (
                 <tr key={t.id} className="border-t border-border">
                   <td className="px-4 py-2">
-                    {t.nombre}
+                    {/* Comentarios 03/12: el nombre del proceso se edita acá (para ordenarlos). */}
+                    {editable && t.tipo !== "compras" ? (
+                      <form action={renombrarProcesoAction} className="flex items-center gap-1.5">
+                        <input type="hidden" name="id" value={t.id} />
+                        <input name="nombre" defaultValue={t.nombre} className="input text-sm py-1 w-48" aria-label="Nombre del proceso" />
+                        <button type="submit" className="text-xs text-accent hover:underline">
+                          Guardar
+                        </button>
+                      </form>
+                    ) : (
+                      t.nombre
+                    )}
                     {t.conCentroPropio > 0 && (
                       <div className="text-xs text-foreground-muted">
                         {t.conCentroPropio} pieza{t.conCentroPropio === 1 ? "" : "s"} con otro centro elegido
@@ -158,10 +171,43 @@ export default async function OperacionesPage({ searchParams }: { searchParams: 
                       />
                     )}
                   </td>
+                  {editable && (
+                    <td className="px-4 py-2 text-right">
+                      {t.tipo !== "compras" && (
+                        <form action={eliminarProcesoAction}>
+                          <input type="hidden" name="id" value={t.id} />
+                          <ConfirmarBoton
+                            mensaje={`¿Eliminar el proceso "${t.nombre}"? Sólo se puede si ninguna hoja de ruta lo usa.`}
+                            className="text-xs text-rojo-fg hover:underline disabled:text-foreground-muted disabled:no-underline"
+                          >
+                            Eliminar
+                          </ConfirmarBoton>
+                        </form>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
+          {editable && (
+            <form action={crearProcesoAction} className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-t border-border bg-surface-muted/50">
+              <span className="text-xs text-foreground-muted">Nuevo proceso</span>
+              <input name="nombre" required placeholder="Nombre (ej. Rectificado)" className="input text-sm py-1 w-56" />
+              <select name="destino" defaultValue="" className="input text-sm py-1 w-auto">
+                <option value="">Sin centro todavía</option>
+                <option value="tercerizado">Tercerizado</option>
+                {centros.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nombre}
+                  </option>
+                ))}
+              </select>
+              <button type="submit" className="text-xs text-accent hover:underline">
+                Agregar
+              </button>
+            </form>
+          )}
         </div>
       </section>
       </>}

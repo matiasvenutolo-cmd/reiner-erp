@@ -40,7 +40,9 @@ export async function PantallaOperario({
   const hoy = cola.hoy;
 
   // Lo que está haciendo (en curso, o parada) tiene prioridad sobre todo.
-  const abierta = otPiezaId ? abiertas.find((a) => a.otPiezaId === otPiezaId) : (abiertas.find((a) => !a.pausada) ?? abiertas[0]);
+  // Comentarios 03/12: si lo único abierto está pausado (se rompió una herramienta, falta algo), la tablet ofrece la
+  // siguiente tarea de la cola; la pausada queda abajo, en "En pausa", para retomarla.
+  const abierta = otPiezaId ? abiertas.find((a) => a.otPiezaId === otPiezaId) : (abiertas.find((a) => !a.pausada) ?? null);
   let actual: Tarea | null = null;
   let contenido: React.ReactNode = null;
   if (abierta) {
@@ -85,7 +87,8 @@ export async function PantallaOperario({
   }
 
   // Tanda 2 (05/11): toda la cola que le armó el jefe, también lo que todavía no puede empezar, con estado y fecha.
-  const proximas = (await getProximasDe(usuarioId)).filter((p) => p.tarea.clave !== actual?.clave).slice(0, 10);
+  const enPausa = new Set(abiertas.filter((a) => a.pausada).map((a) => `${a.otPiezaId}::${a.operacionId}`));
+  const proximas = (await getProximasDe(usuarioId)).filter((p) => p.tarea.clave !== actual?.clave && !enPausa.has(p.tarea.clave)).slice(0, 10);
   const detallesDespues = await Promise.all(proximas.map((p) => getDetalleTarea(p.tarea)));
   const total = cola.hechas + cola.tareas.length;
   const pausadasOtras = abiertas.filter((a) => a.pausada && a.id !== abierta?.id);
@@ -128,7 +131,7 @@ export async function PantallaOperario({
 
       {pausadasOtras.length > 0 && (
         <div className="space-y-2">
-          <h2 className="font-semibold">También paradas</h2>
+          <h2 className="font-semibold">En pausa</h2>
           {pausadasOtras.map((p) => (
             <Link key={p.id} href={`/taller/${p.otPiezaId}`} className="tarjeta flex items-center justify-between px-4 py-3 min-h-14 border-l-4 border-l-naranja">
               <span className="font-semibold">{capitalizar(p.piezaNombre)}</span>

@@ -104,3 +104,52 @@ export async function eliminarCentro(id: string): Promise<void> {
   }
   await db.delete(centroTrabajo).where(eq(centroTrabajo.id, id));
 }
+
+
+// ── Procesos (comentarios 03/12): agregar, renombrar y eliminar desde Ingeniería → Centros y procesos ──
+
+/** Un proceso nuevo: interno (en un centro) o tercerizado. Queda al final del orden de los procesos. */
+export async function crearProceso(nombre: string, destino: string): Promise<void> {
+  const limpio = nombre.trim();
+  if (!limpio) throw new Error("Falta el nombre del proceso.");
+  const id = idDeNombre(limpio);
+  if (!id) throw new Error("El nombre tiene que tener letras o números.");
+  const [existe] = await db.select({ id: proceso.id }).from(proceso).where(sql`${proceso.id} = ${id} or lower(${proceso.nombre}) = lower(${limpio})`);
+  if (existe) throw new Error(`Ya existe un proceso "${limpio}".`);
+  const [max] = await db.select({ orden: sql<number>`coalesce(max(${proceso.ordenFlujo}), 0)`.mapWith(Number) }).from(proceso);
+  const tercerizado = destino === "tercerizado";
+  await db.insert(proceso).values({
+    id,
+    codigo: id,
+    nombre: limpio,
+    ordenFlujo: (max?.orden ?? 0) + 10,
+    tipo: tercerizado ? "tercerizado" : "interno",
+    centroTrabajoId: tercerizado ? null : destino || null,
+  });
+}
+
+/** Cambia el nombre que se ve; las hojas de ruta que lo usan no cambian. */
+export async function renombrarProceso(id: string, nombre: string): Promise<void> {
+  const limpio = nombre.trim();
+  if (!limpio) throw new Error("Falta el nombre del proceso.");
+  const [p] = await db.select().from(proceso).where(eq(proceso.id, id));
+  if (!p) throw new Error("Proceso inexistente.");
+  if (p.tipo === "compras") throw new Error("Compras no se renombra: es el paso de material de cada pieza.");
+  const [otro] = await db.select({ id: proceso.id }).from(proceso).where(sql`lower(${proceso.nombre}) = lower(${limpio}) and ${proceso.id} <> ${id}`);
+  if (otro) throw new Error(`Ya existe otro proceso "${limpio}".`);
+  await db.update(proceso).set({ nombre: limpio }).where(eq(proceso.id, id));
+}
+
+/** Sólo si ninguna hoja de ruta, proveedor ni cotización lo usa. */
+export async function eliminarProceso(id: string): Promise<void> {
+  const [p] = await db.select().from(proceso).where(eq(proceso.id, id));
+  if (!p) return;
+  if (p.tipo === "compras") throw new Error("Compras no se puede eliminar.");
+  const [{ ops }] = await db.execute<{ ops: number }>(sql`select count(*)::int ops from operacion where proceso_id = ${id}`);
+  if (ops > 0) throw new Error(`"${p.nombre}" está en ${ops} paso${ops === 1 ? "" : "s"} de hojas de ruta: primero cambialos por otro proceso.`);
+  try {
+    await db.delete(proceso).where(eq(proceso.id, id));
+  } catch {
+    throw new Error(`"${p.nombre}" lo usa algún proveedor o cotización: no se puede eliminar.`);
+  }
+}

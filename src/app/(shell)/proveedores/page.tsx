@@ -14,8 +14,8 @@ export const dynamic = "force-dynamic";
  * más datos (CUIT, contacto, condición de pago, dirección, horario,
  * observaciones) y la ficha de cada uno con su desempeño en entregas.
  */
-export default async function ProveedoresPage({ searchParams }: { searchParams: Promise<{ q?: string; error?: string }> }) {
-  const { q, error } = await searchParams;
+export default async function ProveedoresPage({ searchParams }: { searchParams: Promise<{ q?: string; error?: string; ok?: string }> }) {
+  const { q, error, ok } = await searchParams;
   const [todos, entregas] = await Promise.all([getProveedores(), getResumenEntregasProveedores()]);
   const query = (q ?? "").trim().toLowerCase();
   const proveedores = query
@@ -29,6 +29,7 @@ export default async function ProveedoresPage({ searchParams }: { searchParams: 
         descripcion="Los datos de cada proveedor y cómo vienen sus entregas. Son los mismos que se eligen al cotizar una compra o al registrar la vuelta de un tercerizado."
       />
       {error && <Aviso tipo="error">{error}</Aviso>}
+      {ok && <Aviso tipo="ok">{ok}</Aviso>}
 
       <div className="flex flex-wrap items-start gap-3 mb-4">
         <form className="flex-1 min-w-[16rem]">

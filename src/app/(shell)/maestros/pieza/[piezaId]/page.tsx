@@ -12,7 +12,6 @@ import {
   getOrdenesEnCursoDePieza,
   getAdjuntosPieza,
 } from "@/lib/data/maestros";
-import { getStockDisponible, getWipEnCursoDePieza } from "@/lib/data/stock";
 import {
   actualizarMaterialAction,
   actualizarRevisionAction,
@@ -26,7 +25,6 @@ import {
   eliminarAdjuntoPiezaAction,
 } from "@/app/actions/maestros";
 import { DescripcionOperacionInput } from "@/components/DescripcionOperacionInput";
-import { TipoPiezaSelect } from "@/components/TipoPiezaSelect";
 import { ProcesoOperacionSelect } from "@/components/ProcesoOperacionSelect";
 import { CentroOperacionSelect } from "@/components/CentroOperacionSelect";
 import { getCentrosTrabajo } from "@/lib/data/produccion";
@@ -59,11 +57,9 @@ export default async function PiezaPage({
   // Taller ve la ficha (llega desde Stock y OT) pero no la modifica — ver src/lib/permisos.ts.
   const editable = puedeEditarMaestros((await getUsuarioActual()).rol);
 
-  const [conjunto, routing, stock, wip, notas, adjuntos, procesos, centros, cambios, enCurso] = await Promise.all([
+  const [conjunto, routing, notas, adjuntos, procesos, centros, cambios, enCurso] = await Promise.all([
     getConjunto(pieza.conjuntoId),
     getRoutingPieza(pieza.id),
-    getStockDisponible(pieza.id),
-    getWipEnCursoDePieza(pieza.id),
     getNotasPieza(pieza.id),
     getAdjuntosPieza(pieza.id),
     getProcesos(),
@@ -84,10 +80,9 @@ export default async function PiezaPage({
       {error && <Aviso tipo="error">{error}</Aviso>}
       {ok && <Aviso tipo="ok">{ok}</Aviso>}
 
+      {/* Comentarios 03/12: Ingeniería no muestra lo que pasa en producción (stock, en proceso, tiempos medidos). */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <Metric label="Modelo" value={modeloDeCodigo(pieza.codigo)} />
-        <Metric label="Stock disponible" value={String(stock)} />
-        <Metric label="En proceso" value={String(wip.reduce((a, w) => a + w.cantidad, 0)) || "0"} />
         <Metric label="Conjunto" value={conjunto?.nombre ?? pieza.conjuntoId} />
       </div>
 
@@ -123,10 +118,6 @@ export default async function PiezaPage({
               Guardar
             </button>
           </form>
-          <label className="block">
-            <span className="block text-xs font-medium text-foreground-muted mb-1">Tipo</span>
-            <TipoPiezaSelect piezaId={pieza.id} tipoActual={pieza.tipo} />
-          </label>
           <form action={actualizarStockMinimoAction} className="flex items-end gap-2">
             <input type="hidden" name="piezaId" value={pieza.id} />
             <label className="block">
@@ -139,29 +130,15 @@ export default async function PiezaPage({
           </form>
         </div>
       ) : (
-        <div className="tarjeta p-3 grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <div className="tarjeta p-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
           <Dato label="Material" value={pieza.material} />
           <Dato label="Revisión" value={pieza.revision} />
           <Dato label="Nº de plano" value={pieza.numeroPlano} />
-          <Dato label="Tipo" value={pieza.tipo === "comprada" ? "Sólo compra" : "Fabricada"} />
           <Dato label="Stock mínimo" value={String(pieza.stockMinimo)} />
         </div>
       )}
 
       <FichaPlanificacion piezaId={pieza.id} editable={editable} />
-
-      {wip.length > 0 && (
-        <div>
-          <h2 className="text-sm font-semibold mb-2">En proceso, por etapa</h2>
-          <div className="flex flex-wrap gap-2">
-            {wip.map((w) => (
-              <span key={w.procesoNombre} className="badge-estado bg-surface-muted text-foreground">
-                {w.procesoNombre}: {w.cantidad}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
 
       <div>
         <h2 className="text-sm font-semibold mb-2">

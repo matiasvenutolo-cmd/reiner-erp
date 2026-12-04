@@ -159,7 +159,10 @@ export async function actualizarNumeroPlanoPieza(piezaId: string, numeroPlano: s
  * cargó "fabricada" — no había forma de derivarlo del origen, así que se
  * deja como toggle manual que ingeniería va corrigiendo. */
 export async function actualizarTipoPieza(piezaId: string, tipo: "fabricada" | "comprada"): Promise<void> {
-  await db.update(pieza).set({ tipo }).where(eq(pieza.id, piezaId));
+  // Comentarios 03/12: tipo y clase van juntos (una pieza "se compra" no puede quedar con clase "fabricada").
+  const [p] = await db.select({ clase: pieza.clase }).from(pieza).where(eq(pieza.id, piezaId));
+  const clase = tipo === "fabricada" ? "fabricada" : p?.clase === "a_medida" ? "a_medida" : "comercial";
+  await db.update(pieza).set({ tipo, clase }).where(eq(pieza.id, piezaId));
 }
 
 /** Mínimo de stock (RF sugerido, Fase 2) — quedó siempre en 0 desde la
@@ -495,6 +498,13 @@ export async function crearPiezaEnConjunto(input: NuevaPiezaInput, usuarioId: st
     if (ya) throw new Error(`${existente.nombre} (${codigo}) ya está en esta máquina.`);
     await db.insert(piezaConfiguracion).values({ piezaId: existente.id, configuracionId: input.configuracionId, cantidadNecesaria: input.cantidad });
     await registrarCambioPieza(existente.id, usuarioId, `Agregada a la máquina ${await nombreMaquina(input.configuracionId)} × ${input.cantidad}`);
+    // Comentarios 03/12: lo elegido en "¿Se fabrica o se compra?" vale también para una pieza que ya existía.
+    const comprada = input.tipo === "comprada";
+    if (comprada !== (existente.tipo === "comprada" || existente.clase !== "fabricada")) {
+      const clase = comprada ? (existente.clase === "a_medida" ? "a_medida" : "comercial") : "fabricada";
+      await db.update(pieza).set({ tipo: input.tipo, clase }).where(eq(pieza.id, existente.id));
+      await registrarCambioPieza(existente.id, usuarioId, `Tipo: ${comprada ? "se fabrica → se compra" : "se compra → se fabrica"}`);
+    }
     return { piezaId: existente.id, nueva: false };
   }
   await db.transaction(async (tx) => {

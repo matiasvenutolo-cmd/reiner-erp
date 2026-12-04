@@ -3,7 +3,6 @@ import { capitalizar } from "@/lib/formato";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getConjunto, getConfiguracion, getPiezasPorConfiguracionYConjunto, getRoutingPieza } from "@/lib/data/maestros";
-import { getStockDisponible, getWipTotalEnCursoDePieza } from "@/lib/data/stock";
 import { getUsuarioActual } from "@/lib/session";
 import { puedeEditarMaestros } from "@/lib/permisos";
 import { Aviso } from "@/components/ui/Aviso";
@@ -32,8 +31,6 @@ export default async function ConjuntoDeMaquinaPage({
     piezas.map(async (p) => ({
       pieza: p,
       routing: await getRoutingPieza(p.id),
-      stock: await getStockDisponible(p.id),
-      wip: await getWipTotalEnCursoDePieza(p.id),
     })),
   );
   filas.sort((a, b) => a.pieza.codigo.localeCompare(b.pieza.codigo));
@@ -113,8 +110,6 @@ export default async function ConjuntoDeMaquinaPage({
 type Fila = {
   pieza: { id: string; codigo: string; nombre: string; tipo: "fabricada" | "comprada"; cantidadNecesaria: number };
   routing: { id: string }[];
-  stock: number;
-  wip: number;
 };
 
 function TablaPiezas({ titulo, filas, editable, configuracionId, conjuntoId }: { titulo: string; filas: Fila[]; editable: boolean; configuracionId: string; conjuntoId: string }) {
@@ -132,14 +127,12 @@ function TablaPiezas({ titulo, filas, editable, configuracionId, conjuntoId }: {
               <tr>
                 <th className="text-left px-4 py-2 font-medium" colSpan={2}>Pieza</th>
                 <th className="text-right px-4 py-2 font-medium">Cant. necesaria</th>
-                <th className="text-right px-4 py-2 font-medium">Stock</th>
-                <th className="text-right px-4 py-2 font-medium">En proceso</th>
                 <th className="text-right px-4 py-2 font-medium">Operaciones</th>
                 {editable && <th className="px-4 py-2" />}
               </tr>
             </thead>
             <tbody>
-              {filas.map(({ pieza, routing, stock, wip }) => (
+              {filas.map(({ pieza, routing }) => (
                 <tr key={pieza.id} className="border-t border-border hover:bg-surface-muted/50">
                   <td className="px-4 py-2.5" colSpan={2}>
                     <Link href={`/maestros/pieza/${pieza.id}`} className="font-medium hover:text-accent hover:underline">
@@ -160,8 +153,6 @@ function TablaPiezas({ titulo, filas, editable, configuracionId, conjuntoId }: {
                       pieza.cantidadNecesaria
                     )}
                   </td>
-                  <td className="px-4 py-2.5 text-right tabular-nums">{stock}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums text-foreground-muted">{wip || "—"}</td>
                   <td className="px-4 py-2.5 text-right tabular-nums text-foreground-muted">
                     {routing.length || <span className="text-rojo-fg">sin datos</span>}
                   </td>

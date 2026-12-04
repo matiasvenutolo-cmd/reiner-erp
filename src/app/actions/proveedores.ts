@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "@/lib/revalidar";
 import { getUsuarioActual } from "@/lib/session";
-import { crearProveedor, actualizarProveedor, CAMPOS_PROVEEDOR, type DatosProveedor } from "@/lib/data/logistica";
+import { crearProveedor, actualizarProveedor, quitarProveedor, CAMPOS_PROVEEDOR, type DatosProveedor } from "@/lib/data/logistica";
 
 function datos(formData: FormData): DatosProveedor {
   const d: DatosProveedor = { razonSocial: String(formData.get("razonSocial") ?? "") };
@@ -44,4 +44,21 @@ export async function actualizarProveedorAction(formData: FormData) {
     () => actualizarProveedor(id, datos(formData)),
     () => `/proveedores/${id}`,
   );
+}
+
+/** Comentarios 03/12: quitar un proveedor (se borra si no tiene historia; si tiene, se archiva). */
+export async function quitarProveedorAction(formData: FormData) {
+  const usuario = await getUsuarioActual();
+  if (usuario.rol === "operario") throw new Error("No autorizado.");
+  const id = String(formData.get("id") ?? "");
+  let res: "borrado" | "archivado";
+  try {
+    res = await quitarProveedor(id);
+  } catch (e) {
+    redirect(`/proveedores/${id}?error=${encodeURIComponent(e instanceof Error ? e.message : "No se pudo quitar.")}`);
+  }
+  revalidatePath("/proveedores", "layout");
+  revalidatePath("/compras", "layout");
+  revalidatePath("/tercerizados");
+  redirect(`/proveedores?ok=${encodeURIComponent(res === "borrado" ? "Proveedor quitado." : "Proveedor archivado: tenía compras o remitos, que se siguen viendo. Ya no aparece para elegir.")}`);
 }

@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
 import { getProveedor } from "@/lib/data/logistica";
 import { getDesempenoProveedor } from "@/lib/data/gestion-compras";
-import { actualizarProveedorAction } from "@/app/actions/proveedores";
+import { actualizarProveedorAction, quitarProveedorAction } from "@/app/actions/proveedores";
+import { ConfirmarBoton } from "@/components/ui/ConfirmarBoton";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Aviso } from "@/components/ui/Aviso";
 import { ProveedorCampos } from "@/components/ProveedorCampos";
@@ -38,7 +39,26 @@ export default async function ProveedorPage({
 
   return (
     <div className="space-y-6">
-      <PageHeader migas={[{ href: "/proveedores", label: "Proveedores" }, { label: p.razonSocial }]} titulo={p.razonSocial} descripcion={p.rubro ?? undefined} />
+      <PageHeader
+        migas={[{ href: "/proveedores", label: "Proveedores" }, { label: p.razonSocial }]}
+        titulo={p.razonSocial}
+        descripcion={p.rubro ?? undefined}
+        acciones={
+          // Comentarios 03/12: quitar un proveedor (si tiene compras o remitos, se archiva y su historia queda).
+          p.estadoProveedor !== "archivado" ? (
+            <form action={quitarProveedorAction}>
+              <input type="hidden" name="id" value={p.id} />
+              <ConfirmarBoton
+                mensaje={`¿Quitar a ${p.razonSocial}? Si no tiene compras ni remitos se borra; si tiene, queda archivado: deja de aparecer para elegir y su historia se sigue viendo.`}
+                className="btn-peligro"
+              >
+                Quitar proveedor
+              </ConfirmarBoton>
+            </form>
+          ) : undefined
+        }
+      />
+      {p.estadoProveedor === "archivado" && <Aviso tipo="info">Proveedor archivado: no aparece para elegir en compras ni en tercerizados.</Aviso>}
       {guardado && <Aviso tipo="ok">Datos guardados.</Aviso>}
       {okPlan && <Aviso tipo="ok">{okPlan}</Aviso>}
       {p.estadoProveedor === "bloqueado" && <Aviso tipo="error">Proveedor bloqueado{p.motivoBloqueo ? `: ${p.motivoBloqueo}` : ""}. No se le compra.</Aviso>}

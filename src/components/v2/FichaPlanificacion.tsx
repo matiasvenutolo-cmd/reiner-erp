@@ -1,8 +1,8 @@
 import Link from "next/link";
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq, ne } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { pieza as tPieza, operacion, proceso, proveedor } from "@/lib/db/schema";
-import { guardarArticuloPiezaAction, usarTiempoMedidoAction } from "@/app/actions/v2";
+import { guardarArticuloPiezaAction } from "@/app/actions/v2";
 
 const CLASES = [
   ["fabricada", "Fabricada", "Se hace en REINER con su hoja de ruta."],
@@ -13,10 +13,10 @@ const CLASES = [
 /**
  * Lo que la ficha de la pieza necesita para planificar: tipo de artículo,
  * materia prima, proveedor y plazo si se compra, y el tiempo de cada paso
- * con el promedio medido en planta para adoptarlo con un clic.
+ * que usa el plan. Comentarios 03/12: en Ingeniería no se muestra lo que pasa en producción (ni el tiempo medido).
  */
 export async function FichaPlanificacion({ piezaId, editable }: { piezaId: string; editable: boolean }) {
-  const [[p], pasos, proveedores, medidos] = await Promise.all([
+  const [[p], pasos, proveedores] = await Promise.all([
     db.select().from(tPieza).where(eq(tPieza.id, piezaId)),
     db
       .select({ o: operacion, nombre: proceso.nombre, tipo: proceso.tipo, ds: proceso.setupMin, dm: proceso.minPorUnidad })
@@ -24,18 +24,9 @@ export async function FichaPlanificacion({ piezaId, editable }: { piezaId: strin
       .innerJoin(proceso, eq(proceso.id, operacion.procesoId))
       .where(eq(operacion.piezaId, piezaId))
       .orderBy(asc(operacion.secuencia)),
-    db.select({ id: proveedor.id, nombre: proveedor.razonSocial }).from(proveedor).orderBy(proveedor.razonSocial),
-    db.execute<{ operacion_id: string; setup: number | null; min: number | null; n: number }>(sql`
-      select r.operacion_id,
-        round(avg(r.duracion_seg) filter (where r.tipo = 'setup') / 60.0)::int setup,
-        round((sum(r.duracion_seg) filter (where r.tipo = 'ejecucion') / 60.0 / nullif(sum(coalesce(r.piezas_ok,0) + coalesce(r.piezas_rechazadas,0)) filter (where r.tipo = 'ejecucion'), 0))::numeric, 1)::float min,
-        count(*) filter (where r.tipo = 'ejecucion')::int n
-      from registro_operacion r join operacion o on o.id = r.operacion_id
-      where o.pieza_id = ${piezaId} and r.fin is not null
-      group by r.operacion_id`),
+    db.select({ id: proveedor.id, nombre: proveedor.razonSocial }).from(proveedor).where(ne(proveedor.estadoProveedor, "archivado")).orderBy(proveedor.razonSocial),
   ]);
   if (!p) return null;
-  const medido = new Map(medidos.map((m) => [m.operacion_id, m]));
   return (
     <section className="tarjeta p-4 space-y-4">
       <div>
@@ -123,13 +114,10 @@ export async function FichaPlanificacion({ piezaId, editable }: { piezaId: strin
               <tr>
                 <th className="text-left font-medium py-1">Paso</th>
                 <th className="text-left font-medium py-1">Se usa</th>
-                <th className="text-left font-medium py-1">Medido en planta</th>
-                <th></th>
               </tr>
             </thead>
             <tbody>
               {pasos.map(({ o, nombre, tipo, ds, dm }) => {
-                const m = medido.get(o.id);
                 const propio = o.minPorUnidad != null;
                 return (
                   <tr key={o.id} className="border-t border-border">
@@ -145,21 +133,6 @@ export async function FichaPlanificacion({ piezaId, editable }: { piezaId: strin
                           {o.setupMin ?? ds ?? 0} min + {o.minPorUnidad ?? dm ?? 0} min/u{" "}
                           <span className={`text-xs ${propio ? "text-verde-fg" : "text-demo-fg"}`}>{propio ? (o.tiempoOrigen === "medido" ? "medido" : "propio") : "del proceso (estimado)"}</span>
                         </>
-                      )}
-                    </td>
-                    <td className="py-1.5 tabular-nums text-foreground-muted">
-                      {m && m.n > 0 ? `${m.setup ?? 0} min + ${m.min ?? "?"} min/u (${m.n} registro${m.n === 1 ? "" : "s"})` : "—"}
-                      {m && m.n > 0 && m.n < 3 && <span className="block text-xs">hacen falta 3 registros para proponerlo</span>}
-                    </td>
-                    <td className="py-1.5 text-right">
-                      {editable && m && m.min != null && m.n >= 3 && tipo === "interno" && (
-                        <form action={usarTiempoMedidoAction}>
-                          <input type="hidden" name="operacionId" value={o.id} />
-                          <input type="hidden" name="minPorUnidad" value={m.min} />
-                          <input type="hidden" name="setupMin" value={m.setup ?? ""} />
-                          <input type="hidden" name="volver" value={`/maestros/pieza/${p.id}`} />
-                          <button className="text-xs text-accent hover:underline">Usar el tiempo medido</button>
-                        </form>
                       )}
                     </td>
                   </tr>

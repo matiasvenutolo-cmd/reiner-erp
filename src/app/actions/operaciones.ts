@@ -4,9 +4,9 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "@/lib/revalidar";
 import { getUsuarioActual } from "@/lib/session";
 import { puedeEditarMaestros } from "@/lib/permisos";
-import { asignarTipoOperacion, crearCentro, renombrarCentro, eliminarCentro } from "@/lib/data/operaciones";
+import { asignarTipoOperacion, crearCentro, renombrarCentro, eliminarCentro, crearProceso, renombrarProceso, eliminarProceso } from "@/lib/data/operaciones";
 
-// Tipos de operación y centros son maestros: sólo ingeniería y dirección (ver src/lib/permisos.ts).
+// Procesos y centros son maestros: sólo ingeniería (ver src/lib/permisos.ts).
 async function exigirEditorMaestros() {
   const usuario = await getUsuarioActual();
   if (!puedeEditarMaestros(usuario.rol)) throw new Error("No tenés permiso para modificar maestros.");
@@ -42,4 +42,16 @@ export async function renombrarCentroAction(formData: FormData) {
 
 export async function eliminarCentroAction(formData: FormData) {
   await correr(() => eliminarCentro(String(formData.get("id") ?? "")));
+}
+
+export async function crearProcesoAction(formData: FormData) {
+  await correr(() => crearProceso(String(formData.get("nombre") ?? ""), String(formData.get("destino") ?? "")));
+}
+
+export async function renombrarProcesoAction(formData: FormData) {
+  await correr(() => renombrarProceso(String(formData.get("id") ?? ""), String(formData.get("nombre") ?? "")));
+}
+
+export async function eliminarProcesoAction(formData: FormData) {
+  await correr(() => eliminarProceso(String(formData.get("id") ?? "")));
 }

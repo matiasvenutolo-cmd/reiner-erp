@@ -9,7 +9,8 @@ import type { Usuario } from "@/lib/db/schema";
  * La bitácora de la pieza no entra: es un registro de observaciones,
  * también de producción, no un dato maestro.
  */
-export const ROLES_EDITAN_MAESTROS: Usuario["rol"][] = ["ingenieria", "direccion"];
+// Respuestas del cliente (03/12): piezas, hojas de ruta, versiones, procesos y centros los edita sólo ingeniería.
+export const ROLES_EDITAN_MAESTROS: Usuario["rol"][] = ["ingenieria"];
 
 export function puedeEditarMaestros(rol: Usuario["rol"]): boolean {
   return ROLES_EDITAN_MAESTROS.includes(rol);

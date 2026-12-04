@@ -1,5 +1,6 @@
 "use server";
 import { registrarCambioPieza } from "@/lib/data/maestros";
+import { puedeEditarMaestros } from "@/lib/permisos";
 
 import { redirect } from "next/navigation";
 import { plural } from "@/lib/formato";
@@ -417,7 +418,7 @@ export async function aprobarReclasificacionAction(fd: FormData) {
   const ids = fd.getAll("piezaId").map(String);
   await correr("/admin/completitud", async () => {
     if (!ids.length) throw new Error("Tildá al menos una pieza.");
-    await db.update(pieza).set({ clase: "comercial", claseSugerida: null }).where(inArray(pieza.id, ids));
+    await db.update(pieza).set({ clase: "comercial", tipo: "comprada", claseSugerida: null }).where(inArray(pieza.id, ids));
     return `${ids.length} pieza${ids.length === 1 ? "" : "s"} pasaron a Comercial: se compran con su plazo, sin hoja de ruta interna.`;
   });
 }
@@ -516,14 +517,20 @@ export async function usarTiempoMedidoAction(fd: FormData) {
 }
 
 export async function guardarArticuloPiezaAction(fd: FormData) {
-  await getUsuarioDePlanta();
+  const u = await getUsuarioDePlanta();
+  // Comentarios 03/12: piezas y hojas de ruta las edita sólo ingeniería.
+  if (!puedeEditarMaestros(u.rol)) throw new Error("Los datos de la pieza los modifica ingeniería.");
   const id = t(fd, "piezaId");
   await correr(`/maestros/pieza/${id}`, async () => {
-    const clase = t(fd, "clase");
+    const clase = ["fabricada", "a_medida", "comercial"].includes(t(fd, "clase")) ? t(fd, "clase") : "fabricada";
+    const [antes] = await db.select({ clase: pieza.clase, material: pieza.material }).from(pieza).where(eq(pieza.id, id));
     await db
       .update(pieza)
       .set({
-        clase: ["fabricada", "a_medida", "comercial"].includes(clase) ? clase : "fabricada",
+        // Comentarios 03/12: un solo dato. La clase define también si se fabrica o se compra (antes eran dos campos
+        // que podían contradecirse y la pieza aparecía "A comprar" con hoja de ruta propia).
+        clase,
+        tipo: clase === "fabricada" ? "fabricada" : "comprada",
         claseSugerida: null,
         material: t(fd, "material") || null,
         materialCantidad: n(fd, "materialCantidad"),
@@ -533,6 +540,9 @@ export async function guardarArticuloPiezaAction(fd: FormData) {
         plazoCompraDias: n(fd, "plazoCompraDias"),
       })
       .where(eq(pieza.id, id));
+    const nombreClase: Record<string, string> = { fabricada: "se fabrica en REINER", a_medida: "a medida (la fabrica un proveedor)", comercial: "comercial (se compra hecha)" };
+    if (antes && antes.clase !== clase) await registrarCambioPieza(id, u.id, `Tipo: ${nombreClase[antes.clase] ?? antes.clase} → ${nombreClase[clase]}`);
+    if (antes && (antes.material ?? "") !== (t(fd, "material") || "")) await registrarCambioPieza(id, u.id, `Material: ${antes.material || "—"} → ${t(fd, "material") || "—"}`);
     return "Tipo de artículo y materia prima guardados.";
   });
 }

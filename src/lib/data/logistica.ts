@@ -6,7 +6,7 @@
  * propio archivo porque el foco acá es el movimiento en sí (quién, cuándo,
  * de qué proveedor), no el saldo resultante.
  */
-import { eq, desc, and, inArray, isNotNull, asc, ilike } from "drizzle-orm";
+import { eq, desc, and, inArray, isNotNull, asc, ilike, ne } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { movimientoStock, stockPieza, pieza, usuario, proveedor, proceso, otPieza, operacion, registroOperacion } from "@/lib/db/schema";
 import type { Proveedor, MovimientoStock } from "@/lib/db/schema";
@@ -14,8 +14,28 @@ import { getStockDisponible } from "./stock";
 
 type TipoMovimientoStock = MovimientoStock["tipo"];
 
+/** Los proveedores vigentes (los quitados con historia quedan archivados y no se ofrecen más). */
 export async function getProveedores(): Promise<Proveedor[]> {
-  return db.select().from(proveedor).orderBy(asc(proveedor.razonSocial));
+  return db.select().from(proveedor).where(ne(proveedor.estadoProveedor, "archivado")).orderBy(asc(proveedor.razonSocial));
+}
+
+/**
+ * Comentarios 03/12 — quitar un proveedor. Si no tiene nada cargado (compras, cotizaciones, remitos, servicios), se
+ * borra. Si tiene historia, se archiva: deja de aparecer para elegir, pero sus compras y remitos se siguen viendo.
+ */
+export async function quitarProveedor(id: string): Promise<"borrado" | "archivado"> {
+  const [p] = await db.select({ id: proveedor.id }).from(proveedor).where(eq(proveedor.id, id));
+  if (!p) throw new Error("Ese proveedor no existe.");
+  try {
+    await db.transaction(async (tx) => {
+      await tx.update(pieza).set({ proveedorHabitualId: null }).where(eq(pieza.proveedorHabitualId, id));
+      await tx.delete(proveedor).where(eq(proveedor.id, id));
+    });
+    return "borrado";
+  } catch {
+    await db.update(proveedor).set({ estadoProveedor: "archivado" }).where(eq(proveedor.id, id));
+    return "archivado";
+  }
 }
 
 /**

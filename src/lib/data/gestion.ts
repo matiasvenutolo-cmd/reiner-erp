@@ -13,7 +13,7 @@
 import { cache } from "react";
 import { and, asc, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { colaTarea, usuario, usuarioCentroTrabajo, operacion, proceso, centroTrabajo, proveedor, proveedorServicio, remito, remitoItem, parametro, avisoPlanta } from "@/lib/db/schema";
+import { colaTarea, usuario, usuarioCentroTrabajo, operacion, proceso, centroTrabajo, proveedor, proveedorServicio, remito, remitoItem, parametro, avisoPlanta, registroOperacion, parada, tipoParada } from "@/lib/db/schema";
 import { hoyISO } from "@/lib/fecha";
 import { getPlan } from "@/lib/planning/datos";
 import { evaluarEntrada } from "./entrada-plan";
@@ -21,7 +21,7 @@ import { getClavesEnReproceso, getDesviosAbiertos } from "./desvios";
 import { esHabil } from "@/lib/planning/calendario";
 import type { Tarea, Nivel } from "@/lib/planning/motor";
 
-export type EstadoGestion = "sin_asignar" | "asignada" | "en_curso" | "espera" | "afuera" | "para_mandar" | "trabada";
+export type EstadoGestion = "sin_asignar" | "asignada" | "en_curso" | "pausada" | "espera" | "afuera" | "para_mandar" | "trabada";
 
 export type FilaGestion = {
   clave: string;
@@ -171,7 +171,18 @@ async function getGestionSinCache() {
   for (const p of procs) compatibles.set(p.id, new Set(p.centroId ? [p.centroId] : []));
   for (const u of usos) if (u.centroId) compatibles.get(u.procesoId)?.add(u.centroId);
 
-  const [enReproceso, desvios] = await Promise.all([getClavesEnReproceso(), getDesviosAbiertos()]);
+  const [enReproceso, desvios, paradas] = await Promise.all([
+    getClavesEnReproceso(),
+    getDesviosAbiertos(),
+    // Comentarios 03/12: una tarea pausada se ve "Pausada", con el motivo de la parada.
+    db
+      .select({ otPiezaId: registroOperacion.otPiezaId, operacionId: registroOperacion.operacionId, motivo: tipoParada.nombre })
+      .from(parada)
+      .innerJoin(registroOperacion, eq(registroOperacion.id, parada.registroOperacionId))
+      .innerJoin(tipoParada, eq(tipoParada.id, parada.tipoParadaId))
+      .where(and(isNull(parada.fin), isNull(registroOperacion.fin))),
+  ]);
+  const paradaDe = new Map(paradas.map((p) => [clave(p.otPiezaId, p.operacionId), p.motivo]));
   const desvioDe = new Map(desvios.map((d) => [clave(d.otPiezaId, d.operacionId), d.id]));
   const porClave = new Map(cola.map((c) => [clave(c.otPiezaId, c.operacionId), c]));
   const prioridad = new Map(entrada.proyectos.map((p) => [p.id, p.prioridad]));
@@ -185,7 +196,8 @@ async function getGestionSinCache() {
     if (centroId) set.add(centroId);
     let estado: EstadoGestion;
     if (t.tipo === "tercerizado") estado = t.estado === "en_curso" ? "afuera" : t.estado === "lista" ? "para_mandar" : t.estado === "trabada" ? "trabada" : "espera";
-    else if (t.estado === "en_curso" || t.estado === "pausada") estado = "en_curso";
+    else if (t.estado === "pausada" || paradaDe.has(t.clave)) estado = "pausada";
+    else if (t.estado === "en_curso") estado = "en_curso";
     else if (t.estado === "trabada") estado = "trabada";
     else if (t.estado !== "lista") estado = "espera";
     else estado = c?.operarioId ? "asignada" : "sin_asignar";
@@ -208,7 +220,7 @@ async function getGestionSinCache() {
       operarioId: c?.operarioId ?? null,
       lugar: c?.posicion ?? null,
       estado,
-      motivo: t.motivoTraba,
+      motivo: paradaDe.has(t.clave) ? `Parada: ${paradaDe.get(t.clave)}` : t.motivoTraba,
       reproceso: enReproceso.has(t.clave),
       desvioId: desvioDe.get(t.clave) ?? null,
       proveedor:
