@@ -19,6 +19,7 @@ import { getProveedoresAfuera, getPasosInformativos } from "@/lib/data/orden-det
 import { tildarPasoInformativoAction, eliminarOrdenAction } from "@/app/actions/orden";
 import { getUsuarioActual } from "@/lib/session";
 import { CierreOrden } from "@/components/orden/CierreOrden";
+import { AvisosRuta } from "@/components/orden/AvisosRuta";
 import { Etiqueta } from "@/components/ui/Etiqueta";
 import { capitalizar, diasHabiles, numero, plural } from "@/lib/formato";
 import { activarProyectoAction, pausarProyectoAction } from "@/app/actions/v2";
@@ -176,7 +177,8 @@ async function CuerpoOrden({ id, sp, fila, eventos, puedeCerrar }: { id: string;
             Ver el detalle de la orden
           </Link>
         </Aviso>
-        <CierreOrden otMaquinaId={id} puedeRegistrar={puedeCerrar} />
+        <AvisosRuta otMaquinaId={id} volver={`/proyectos/${id}`} />
+      <CierreOrden otMaquinaId={id} puedeRegistrar={puedeCerrar} />
       </div>
     );
   }
@@ -369,7 +371,8 @@ async function CuerpoOrden({ id, sp, fila, eventos, puedeCerrar }: { id: string;
             </div>
           )}
         </section>
-        <CierreOrden otMaquinaId={id} puedeRegistrar={puedeCerrar} />
+        <AvisosRuta otMaquinaId={id} volver={`/proyectos/${id}`} />
+      <CierreOrden otMaquinaId={id} puedeRegistrar={puedeCerrar} />
 
         <section className="tarjeta p-4">
           <h2 className="font-semibold mb-2">{piezasOrden.length === 1 ? "La pieza" : `Las piezas (${piezasOrden.length})`}</h2>
@@ -549,6 +552,7 @@ async function CuerpoOrden({ id, sp, fila, eventos, puedeCerrar }: { id: string;
           {p.piezasCubiertasConStock > 0 && <span>{plural(p.piezasCubiertasConStock, "pieza")} cubierta{p.piezasCubiertasConStock === 1 ? "" : "s"} con stock</span>}
         </div>
       </section>
+      <AvisosRuta otMaquinaId={id} volver={`/proyectos/${id}`} />
       <CierreOrden otMaquinaId={id} puedeRegistrar={puedeCerrar} />
 
       {porEnviar > 0 && (

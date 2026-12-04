@@ -16,6 +16,7 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { avisoPlanta, usuario, otPieza, pieza } from "@/lib/db/schema";
 import { resolverAvisoAction } from "@/app/actions/operario";
+import { AvisosRuta } from "@/components/orden/AvisosRuta";
 
 export const dynamic = "force-dynamic";
 
@@ -156,6 +157,7 @@ async function Contenido({ sp }: { sp: Params }) {
   return (
     <div className="space-y-4">
       <AvisosPlanta />
+      <AvisosRuta volver="/gestion" />
       <OrdenesEnCurso ordenes={enCurso} hoy={hoy} />
       {paraEnviar.length > 0 && <ParaEnviar filas={paraEnviar} />}
       <FiltrosGestion centros={centros} operarios={operarios} ordenes={ordenes} />

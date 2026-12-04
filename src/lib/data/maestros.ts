@@ -26,6 +26,10 @@ import {
   otPieza,
   otConjunto,
   otMaquina,
+  avisoRuta,
+  colaTarea,
+  centroTrabajo,
+  registroOperacion,
 } from "@/lib/db/schema";
 import type { Modelo, Configuracion, Conjunto, Pieza, Proceso, PiezaNota, PiezaAdjunto } from "@/lib/db/schema";
 
@@ -551,9 +555,9 @@ export async function quitarPiezaDeConfiguracion(piezaId: string, configuracionI
 }
 
 /** Las órdenes no cerradas que tienen esta pieza para fabricar: un cambio en su hoja de ruta también les aplica. */
-export async function getOrdenesEnCursoDePieza(piezaId: string): Promise<{ id: string; codigo: string; configuracionId: string | null }[]> {
+export async function getOrdenesEnCursoDePieza(piezaId: string): Promise<{ id: string; codigo: string; configuracionId: string | null; estadoProyecto: string }[]> {
   const filas = await db
-    .selectDistinct({ id: otMaquina.id, codigo: otMaquina.codigo, configuracionId: otMaquina.configuracionId })
+    .selectDistinct({ id: otMaquina.id, codigo: otMaquina.codigo, configuracionId: otMaquina.configuracionId, estadoProyecto: otMaquina.estadoProyecto })
     .from(otPieza)
     .innerJoin(otConjunto, eq(otConjunto.id, otPieza.otConjuntoId))
     .innerJoin(otMaquina, eq(otMaquina.id, otConjunto.otMaquinaId))
@@ -566,10 +570,96 @@ async function nombreMaquina(configuracionId: string): Promise<string> {
   return c?.nombre ?? configuracionId;
 }
 
-/** Guarda un cambio de ingeniería de la pieza, con la revisión vigente. */
-export async function registrarCambioPieza(piezaId: string, usuarioId: string, texto: string): Promise<void> {
+/**
+ * Guarda un cambio de ingeniería de la pieza, con la revisión vigente. Con `avisarOrdenes` (cambios de la hoja de
+ * ruta) además avisa a Gestión en cada orden en curso que tiene la pieza: el cambio ya se aplicó, el aviso es para
+ * que producción se entere (comentarios 03/12).
+ */
+export async function registrarCambioPieza(piezaId: string, usuarioId: string, texto: string, opciones: { avisarOrdenes?: boolean } = {}): Promise<void> {
   const [p] = await db.select({ revision: pieza.revision }).from(pieza).where(eq(pieza.id, piezaId));
   await db.insert(piezaCambio).values({ piezaId, usuarioId, texto, revision: p?.revision ?? null });
+  if (opciones.avisarOrdenes) await avisarCambioRuta(piezaId, usuarioId, texto.replace(/^Hoja de ruta: /, ""), p?.revision ?? null);
+}
+
+/** Un aviso por orden en curso (no borradores). Si ya hay uno sin ver de la misma pieza, el cambio se le suma. */
+async function avisarCambioRuta(piezaId: string, usuarioId: string, cambio: string, revision: string | null): Promise<void> {
+  const ordenes = (await getOrdenesEnCursoDePieza(piezaId)).filter((o) => o.estadoProyecto !== "borrador");
+  for (const o of ordenes) {
+    const [abierto] = await db
+      .select({ id: avisoRuta.id, cambios: avisoRuta.cambios })
+      .from(avisoRuta)
+      .where(and(eq(avisoRuta.otMaquinaId, o.id), eq(avisoRuta.piezaId, piezaId), isNull(avisoRuta.vistoAt)));
+    if (abierto) await db.update(avisoRuta).set({ cambios: [...abierto.cambios, cambio], revision, usuarioId, updatedAt: new Date() }).where(eq(avisoRuta.id, abierto.id));
+    else await db.insert(avisoRuta).values({ otMaquinaId: o.id, piezaId, cambios: [cambio], revision, usuarioId });
+  }
+}
+
+/**
+ * Comentarios 03/12 — si ingeniería cambia el centro de un paso, las tareas de ese paso que estaban asignadas a un
+ * operario y todavía no empezaron quedan sin asignar, para que aparezcan en la cola del centro nuevo. Las que
+ * Gestión mandó a mano a otro centro, y las ya empezadas, no se tocan. Devuelve cuántas liberó.
+ */
+export async function nombreCentro(id: string | null): Promise<string | null> {
+  if (!id) return null;
+  const [c] = await db.select({ nombre: centroTrabajo.nombre }).from(centroTrabajo).where(eq(centroTrabajo.id, id));
+  return c?.nombre ?? id;
+}
+
+/** El centro donde se hace el paso: el propio del paso o, si no tiene, el de su proceso. */
+export async function centroEfectivoDeOperacion(operacionId: string): Promise<string | null> {
+  const [f] = await db
+    .select({ propio: operacion.centroTrabajoId, delProceso: proceso.centroTrabajoId })
+    .from(operacion)
+    .innerJoin(proceso, eq(proceso.id, operacion.procesoId))
+    .where(eq(operacion.id, operacionId));
+  return f ? (f.propio ?? f.delProceso) : null;
+}
+
+export async function liberarTareasPorCambioDeCentro(operacionId: string): Promise<number> {
+  const asignadas = await db
+    .select({ id: colaTarea.id, otPiezaId: colaTarea.otPiezaId })
+    .from(colaTarea)
+    .where(and(eq(colaTarea.operacionId, operacionId), isNull(colaTarea.centroId), sql`${colaTarea.operarioId} is not null`));
+  if (!asignadas.length) return 0;
+  const empezadas = new Set(
+    (await db.select({ otPiezaId: registroOperacion.otPiezaId }).from(registroOperacion).where(and(eq(registroOperacion.operacionId, operacionId), inArray(registroOperacion.otPiezaId, asignadas.map((a) => a.otPiezaId))))).map((r) => r.otPiezaId),
+  );
+  const libres = asignadas.filter((a) => !empezadas.has(a.otPiezaId));
+  if (libres.length) await db.update(colaTarea).set({ operarioId: null, posicion: null, updatedAt: new Date() }).where(inArray(colaTarea.id, libres.map((a) => a.id)));
+  return libres.length;
+}
+
+export type AvisoRutaVista = { id: string; otMaquinaId: string; orden: string; piezaId: string; pieza: string; codigo: string; revision: string | null; cambios: string[]; quien: string; cuando: Date; vistoPor: string | null; vistoAt: Date | null };
+
+/** Avisos de cambios de hoja de ruta: los sin ver (Gestión) o los de una orden (pantalla de la orden). */
+export async function getAvisosRuta(filtro: { otMaquinaId?: string; soloSinVer?: boolean }): Promise<AvisoRutaVista[]> {
+  const visto = sql<string | null>`(select nombre from usuario v where v.id = ${avisoRuta.vistoPorId})`;
+  const conds = [filtro.otMaquinaId ? eq(avisoRuta.otMaquinaId, filtro.otMaquinaId) : undefined, filtro.soloSinVer ? isNull(avisoRuta.vistoAt) : undefined].filter((c) => c !== undefined);
+  return db
+    .select({
+      id: avisoRuta.id,
+      otMaquinaId: avisoRuta.otMaquinaId,
+      orden: otMaquina.codigo,
+      piezaId: avisoRuta.piezaId,
+      pieza: pieza.nombre,
+      codigo: pieza.codigo,
+      revision: avisoRuta.revision,
+      cambios: avisoRuta.cambios,
+      quien: usuario.nombre,
+      cuando: avisoRuta.updatedAt,
+      vistoPor: visto,
+      vistoAt: avisoRuta.vistoAt,
+    })
+    .from(avisoRuta)
+    .innerJoin(otMaquina, eq(otMaquina.id, avisoRuta.otMaquinaId))
+    .innerJoin(pieza, eq(pieza.id, avisoRuta.piezaId))
+    .innerJoin(usuario, eq(usuario.id, avisoRuta.usuarioId))
+    .where(conds.length ? and(...conds) : undefined)
+    .orderBy(desc(avisoRuta.updatedAt));
+}
+
+export async function marcarAvisoRutaVisto(id: string, usuarioId: string): Promise<void> {
+  await db.update(avisoRuta).set({ vistoPorId: usuarioId, vistoAt: new Date() }).where(and(eq(avisoRuta.id, id), isNull(avisoRuta.vistoAt)));
 }
 
 export async function getCambiosPieza(piezaId: string) {

@@ -24,6 +24,10 @@ import {
   actualizarCantidadEnConfiguracion,
   quitarPiezaDeConfiguracion,
   archivarPiezaEnConfiguracion,
+  liberarTareasPorCambioDeCentro,
+  centroEfectivoDeOperacion,
+  nombreCentro,
+  marcarAvisoRutaVisto,
   crearConjunto,
   renombrarConjunto,
   crearMaquinaCopiando,
@@ -142,7 +146,7 @@ export async function actualizarDescripcionOperacionAction(formData: FormData) {
   if (!operacionId || !piezaId) throw new Error("Falta la operación.");
 
   await actualizarDescripcionOperacion(operacionId, descripcion);
-  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: descripción del ${await describirOperacion(operacionId)}${descripcion ? ` → «${descripcion}»` : " borrada"}`);
+  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: descripción del ${await describirOperacion(operacionId)}${descripcion ? ` → «${descripcion}»` : " borrada"}`, { avisarOrdenes: true });
   revalidatePath(`/maestros/pieza/${piezaId}`);
 }
 
@@ -154,9 +158,17 @@ export async function actualizarProcesoOperacionAction(formData: FormData) {
   if (!operacionId || !piezaId || !procesoId) throw new Error("Falta la operación o el proceso.");
 
   const antes = await describirOperacion(operacionId);
+  const centroAntes = await centroEfectivoDeOperacion(operacionId);
   await conErrorEnPieza(piezaId, async () => {
     await actualizarProcesoOperacion(operacionId, procesoId);
-    await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: ${antes} → ${(await describirOperacion(operacionId)).replace(/^paso \d+ · /, "")}`);
+    // Comentarios 03/12: si con el proceso nuevo el paso cambia de centro, lo asignado que no empezó queda libre.
+    const liberadas = (await centroEfectivoDeOperacion(operacionId)) !== centroAntes ? await liberarTareasPorCambioDeCentro(operacionId) : 0;
+    await registrarCambioPieza(
+      piezaId,
+      u.id,
+      `Hoja de ruta: ${antes} → ${(await describirOperacion(operacionId)).replace(/^paso \d+ · /, "")}${liberadas ? ` (${liberadas === 1 ? "la tarea asignada quedó" : `${liberadas} tareas asignadas quedaron`} sin asignar en el centro nuevo)` : ""}`,
+      { avisarOrdenes: true },
+    );
   });
 }
 
@@ -167,8 +179,16 @@ export async function actualizarCentroOperacionAction(formData: FormData) {
   const centroTrabajoId = String(formData.get("centroTrabajoId") ?? "") || null;
   if (!operacionId || !piezaId) throw new Error("Falta la operación.");
 
+  const centroAntes = await centroEfectivoDeOperacion(operacionId);
   await actualizarCentroOperacion(operacionId, centroTrabajoId);
-  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: centro del ${await describirOperacion(operacionId)} → ${centroTrabajoId ?? "el del proceso"}`);
+  // Comentarios 03/12: lo asignado que no empezó queda sin asignar, para que lo tome el centro nuevo.
+  const liberadas = (await centroEfectivoDeOperacion(operacionId)) !== centroAntes ? await liberarTareasPorCambioDeCentro(operacionId) : 0;
+  await registrarCambioPieza(
+    piezaId,
+    u.id,
+    `Hoja de ruta: centro del ${await describirOperacion(operacionId)} → ${(await nombreCentro(centroTrabajoId)) ?? "el del proceso"}${liberadas ? ` (${liberadas === 1 ? "la tarea asignada quedó" : `${liberadas} tareas asignadas quedaron`} sin asignar en el centro nuevo)` : ""}`,
+    { avisarOrdenes: true },
+  );
   revalidatePath(`/maestros/pieza/${piezaId}`);
 }
 
@@ -179,7 +199,7 @@ export async function agregarOperacionAction(formData: FormData) {
   if (!piezaId || !procesoId) throw new Error("Elegí un proceso.");
 
   const nueva = await agregarOperacion({ piezaId, procesoId });
-  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: paso agregado (${await describirOperacion(nueva)})`);
+  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: paso agregado (${await describirOperacion(nueva)})`, { avisarOrdenes: true });
   revalidatePath(`/maestros/pieza/${piezaId}`);
 }
 
@@ -192,7 +212,7 @@ export async function eliminarOperacionAction(formData: FormData) {
   const antes = await describirOperacion(operacionId);
   await conErrorEnPieza(piezaId, async () => {
     await eliminarOperacion(operacionId);
-    await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: paso eliminado (${antes})`);
+    await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: paso eliminado (${antes})`, { avisarOrdenes: true });
   });
 }
 
@@ -205,7 +225,7 @@ export async function moverOperacionAction(formData: FormData) {
 
   const antes = await describirOperacion(operacionId);
   await moverOperacion(operacionId, direccion);
-  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: ${antes} movido ${direccion === "arriba" ? "antes" : "después"} (ahora ${(await describirOperacion(operacionId)).split(" · ")[0]})`);
+  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: ${antes} movido ${direccion === "arriba" ? "antes" : "después"} (ahora ${(await describirOperacion(operacionId)).split(" · ")[0]})`, { avisarOrdenes: true });
   revalidatePath(`/maestros/pieza/${piezaId}`);
 }
 
@@ -414,4 +434,13 @@ export async function renombrarMaquinaAction(formData: FormData) {
   }
   revalidatePath("/", "layout");
   redirect(`/maestros/${id}`);
+}
+
+/** Comentarios 03/12: «Entendido» en el aviso de cambio de hoja de ruta (Gestión o la pantalla de la orden). */
+export async function marcarAvisoRutaVistoAction(formData: FormData) {
+  const u = await getUsuarioDePlanta();
+  await marcarAvisoRutaVisto(String(formData.get("id") ?? ""), u.id);
+  const volver = String(formData.get("volver") ?? "/gestion");
+  revalidatePath(volver);
+  redirect(volver.startsWith("/") ? volver : "/gestion");
 }

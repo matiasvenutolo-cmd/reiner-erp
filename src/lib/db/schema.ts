@@ -331,6 +331,30 @@ export const piezaCambio = pgTable("pieza_cambio", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+/**
+ * Comentarios 03/12 — cuando ingeniería cambia la hoja de ruta de una pieza que está en una orden en curso, el
+ * cambio se aplica directo y Gestión recibe un aviso por cada orden afectada. Los cambios seguidos de la misma
+ * pieza se juntan en el mismo aviso mientras nadie lo haya marcado como visto.
+ */
+export const avisoRuta = pgTable("aviso_ruta", {
+  id: id(),
+  otMaquinaId: text("ot_maquina_id")
+    .notNull()
+    .references(() => otMaquina.id, { onDelete: "cascade" }),
+  piezaId: text("pieza_id")
+    .notNull()
+    .references(() => pieza.id),
+  cambios: jsonb("cambios").$type<string[]>().notNull(),
+  revision: text("revision"),
+  usuarioId: text("usuario_id")
+    .notNull()
+    .references(() => usuario.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  vistoPorId: text("visto_por_id").references(() => usuario.id),
+  vistoAt: timestamp("visto_at"),
+});
+
 export const piezaNota = pgTable("pieza_nota", {
   id: id(),
   piezaId: text("pieza_id")

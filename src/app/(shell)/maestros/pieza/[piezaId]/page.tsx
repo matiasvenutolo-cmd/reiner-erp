@@ -168,8 +168,8 @@ export default async function PiezaPage({
         {/* Versiones (diciembre 2026): la hoja de ruta es una sola; un cambio también aplica a las órdenes en curso. */}
         {editable && enCurso.length > 0 && (
           <Aviso tipo="atencion">
-            Esta pieza está en {enCurso.length === 1 ? "una orden en curso" : `${enCurso.length} órdenes en curso`} ({enCurso.map((o) => o.codigo).join(", ")}): un cambio en la hoja de ruta también les
-            aplica. Si es un cambio de diseño, subí la revisión (abajo queda registrado en el historial).
+            Esta pieza está en {enCurso.length === 1 ? "una orden en curso" : `${enCurso.length} órdenes en curso`} ({enCurso.map((o) => o.codigo).join(", ")}): un cambio en la hoja de ruta se les aplica
+            directo y Gestión recibe un aviso. Si es un cambio de diseño, subí también la versión (arriba).
           </Aviso>
         )}
         {routing.length === 0 && (
