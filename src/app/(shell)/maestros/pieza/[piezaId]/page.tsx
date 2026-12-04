@@ -10,12 +10,14 @@ import {
   getNotasPieza,
   getCambiosPieza,
   getOrdenesEnCursoDePieza,
+  getVariantes,
   getAdjuntosPieza,
 } from "@/lib/data/maestros";
 import {
   actualizarMaterialAction,
   actualizarRevisionAction,
   nuevaVersionPiezaAction,
+  crearVarianteAction,
   actualizarNumeroPlanoAction,
   actualizarStockMinimoAction,
   agregarOperacionAction,
@@ -33,6 +35,9 @@ import { urlDeAdjunto } from "@/lib/blob";
 import { getUsuarioActual } from "@/lib/session";
 import { puedeEditarMaestros } from "@/lib/permisos";
 import { siguienteRevision } from "@/lib/revision";
+import { codigoConVariante } from "@/lib/variante";
+import { getVersionesGuardadas } from "@/lib/data/versiones";
+import Link from "next/link";
 import { FichaPlanificacion } from "@/components/v2/FichaPlanificacion";
 
 const TIPO_ADJUNTO_LABEL: Record<string, string> = {
@@ -54,10 +59,13 @@ export default async function PiezaPage({
 }) {
   const { piezaId } = await params;
   const { error, ok } = await searchParams;
-  const pieza = await getPieza(piezaId);
+  const pieza = await getPieza(decodeURIComponent(piezaId));
   if (!pieza) notFound();
+  // Comentarios 04/12: una versión guardada se mira, no se edita (se edita la vigente).
+  const guardada = !!pieza.versionDe;
   // Taller ve la ficha (llega desde Stock y OT) pero no la modifica — ver src/lib/permisos.ts.
-  const editable = puedeEditarMaestros((await getUsuarioActual()).rol);
+  const editable = !guardada && puedeEditarMaestros((await getUsuarioActual()).rol);
+  const [variantes, versiones] = await Promise.all([guardada ? Promise.resolve([]) : getVariantes(pieza.codigo), getVersionesGuardadas(pieza.id)]);
 
   const [conjunto, routing, notas, adjuntos, procesos, centros, cambios, enCurso] = await Promise.all([
     getConjunto(pieza.conjuntoId),
@@ -67,17 +75,82 @@ export default async function PiezaPage({
     getProcesos(),
     getCentrosTrabajo(),
     getCambiosPieza(pieza.id),
-    getOrdenesEnCursoDePieza(pieza.id),
+    getOrdenesEnCursoDePieza(pieza.id).then((os) => os.filter((o) => o.estadoProyecto !== "borrador")),
   ]);
 
   return (
     <div className="space-y-6 max-w-5xl">
       <PageHeader
-        migas={[{ href: "/maestros", label: "Piezas y hojas de ruta" }, { label: pieza.codigo }]}
+        migas={[{ href: "/maestros", label: "Piezas y hojas de ruta" }, { label: codigoConVariante(pieza.codigo, pieza.variante) }]}
         titulo={pieza.nombre}
-        descripcion={`${pieza.codigo} · ${conjunto?.nombre ?? pieza.conjuntoId}`}
+        descripcion={`${codigoConVariante(pieza.codigo, pieza.variante)}${pieza.revision ? ` · rev. ${pieza.revision}` : ""} · ${conjunto?.nombre ?? pieza.conjuntoId}`}
       />
-      {!editable && <Aviso tipo="info">Sólo lectura: los datos de la pieza y su hoja de ruta los modifica ingeniería.</Aviso>}
+      {guardada ? (
+        <Aviso tipo="atencion">
+          Versión guardada{pieza.revision ? ` (rev. ${pieza.revision})` : ""} el {pieza.versionAt?.toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })}
+          {pieza.versionMotivo ? ` · ${pieza.versionMotivo}` : ""}. Es sólo para consultar: las órdenes que la usan siguen con esta hoja de ruta.{" "}
+          <Link href={`/maestros/pieza/${encodeURIComponent(pieza.versionDe!)}`} className="font-semibold underline">
+            Ver la versión vigente
+          </Link>
+        </Aviso>
+      ) : (
+        !editable && <Aviso tipo="info">Sólo lectura: los datos de la pieza y su hoja de ruta los modifica ingeniería.</Aviso>
+      )}
+
+      {/* Comentarios 04/12: variantes del mismo código (mismo plano, otro material) y versiones anteriores. */}
+      {!guardada && (variantes.length > 1 || versiones.length > 0 || editable) && (
+        <div className="tarjeta p-3 space-y-2 text-sm">
+          {variantes.length > 1 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold">Variantes de este código:</span>
+              {variantes.map((v) =>
+                v.id === pieza.id ? (
+                  <span key={v.id} className="badge-estado bg-accent text-accent-foreground">
+                    {v.variante}
+                    {v.material ? ` · ${v.material}` : ""}
+                  </span>
+                ) : (
+                  <Link key={v.id} href={`/maestros/pieza/${encodeURIComponent(v.id)}`} className="badge-estado bg-surface-muted text-foreground hover:bg-accent-soft">
+                    {v.variante}
+                    {v.material ? ` · ${v.material}` : ""}
+                  </Link>
+                ),
+              )}
+            </div>
+          )}
+          {editable && (
+            <details>
+              <summary className="cursor-pointer text-accent font-medium">+ Nueva variante (mismo código y plano, otro material)</summary>
+              <form action={crearVarianteAction} className="mt-2 flex flex-wrap items-end gap-2">
+                <input type="hidden" name="piezaId" value={pieza.id} />
+                <label>
+                  <span className="block text-xs font-medium text-foreground-muted mb-1">Material de la variante</span>
+                  <input name="material" required placeholder="ej. Plástico" className="input w-56" />
+                </label>
+                <button className="btn btn-sm">Crear variante</button>
+                <span className="text-xs text-foreground-muted basis-full">Se copia con la misma hoja de ruta, tiempos y máquinas; después ajustás lo que cambia. Al lanzar una orden que tenga las dos, el sistema pregunta cuál lleva.</span>
+              </form>
+            </details>
+          )}
+          {versiones.length > 0 && (
+            <details>
+              <summary className="cursor-pointer font-semibold">Versiones anteriores ({versiones.length})</summary>
+              <ul className="mt-2 divide-y divide-border">
+                {versiones.map((v) => (
+                  <li key={v.id} className="py-1.5 flex flex-wrap items-center gap-x-3">
+                    <Link href={`/maestros/pieza/${encodeURIComponent(v.id)}`} className="font-medium text-accent hover:underline">
+                      {v.revision ? `Rev. ${v.revision}` : "Sin revisión"}
+                    </Link>
+                    <span className="text-xs text-foreground-muted">guardada el {v.cuando?.toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })}</span>
+                    {v.motivo && <span className="text-xs text-foreground-muted">{v.motivo}</span>}
+                    {v.ordenes.length > 0 && <span className="text-xs">la usa{v.ordenes.length === 1 ? "" : "n"} {v.ordenes.join(", ")}</span>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
 
       {error && <Aviso tipo="error">{error}</Aviso>}
       {ok && <Aviso tipo="ok">{ok}</Aviso>}
@@ -168,8 +241,8 @@ export default async function PiezaPage({
         {/* Versiones (diciembre 2026): la hoja de ruta es una sola; un cambio también aplica a las órdenes en curso. */}
         {editable && enCurso.length > 0 && (
           <Aviso tipo="atencion">
-            Esta pieza está en {enCurso.length === 1 ? "una orden en curso" : `${enCurso.length} órdenes en curso`} ({enCurso.map((o) => o.codigo).join(", ")}): un cambio en la hoja de ruta se les aplica
-            directo y Gestión recibe un aviso. Si es un cambio de diseño, subí también la versión (arriba).
+            Esta pieza está en {enCurso.length === 1 ? "una orden lanzada" : `${enCurso.length} órdenes lanzadas`} ({enCurso.map((o) => o.codigo).join(", ")}). Si cambiás la hoja de ruta, el
+            material o la versión, esas órdenes siguen con la versión con que se lanzaron y Gestión pregunta si aplica el cambio donde la pieza todavía no arrancó.
           </Aviso>
         )}
         {routing.length === 0 && (

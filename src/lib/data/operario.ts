@@ -245,7 +245,7 @@ export async function getDetalleTarea(t: Pick<Tarea, "otPiezaId" | "operacionId"
 /** Pieza y orden de un registro (para el "Listo. Ahora te toca…"). */
 export async function getNombreDeRegistro(registroId: string): Promise<string | null> {
   const [r] = await db
-    .select({ nombre: pieza.nombre })
+    .select({ nombre: sql<string>`${pieza.nombre} || coalesce(' · ' || ${pieza.variante}, '')` })
     .from(registroOperacion)
     .innerJoin(otPieza, eq(otPieza.id, registroOperacion.otPiezaId))
     .innerJoin(pieza, eq(pieza.id, otPieza.piezaId))
@@ -264,7 +264,7 @@ export async function getTareaDePieza(otPiezaId: string, operacionId?: string): 
   const t = operacionId ? delPlan.find((x) => x.operacionId === operacionId) : delPlan.find((x) => x.estado !== "terminada");
   if (t) return t;
   const [op] = await db
-    .select({ op: otPieza, nombre: pieza.nombre, codigo: pieza.codigo })
+    .select({ op: otPieza, nombre: sql<string>`${pieza.nombre} || coalesce(' · ' || ${pieza.variante}, '')`, codigo: pieza.codigo })
     .from(otPieza)
     .innerJoin(pieza, eq(pieza.id, otPieza.piezaId))
     .where(eq(otPieza.id, otPiezaId));

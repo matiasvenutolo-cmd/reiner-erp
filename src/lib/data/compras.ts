@@ -10,6 +10,7 @@
  * máquina, así que no entra en el tiempo estándar. Una pieza comprada
  * entera, en cambio, suma al almacén y queda reservada para su OT.
  */
+import { piezaVigente } from "./versiones";
 import { and, desc, eq, gte, inArray, isNotNull, isNull, like, max, min, sum } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
@@ -211,11 +212,13 @@ export async function registrarLlegadaPedido(input: {
 
   const ahora = new Date();
   const esPiezaComprada = row.tipoPieza === "comprada";
-  const disponible = esPiezaComprada ? await getStockDisponible(row.otPieza.piezaId) : 0;
+  // Comentarios 04/12: el stock va sobre la pieza vigente aunque la orden siga con una versión guardada.
+  const piezaStock = await piezaVigente(row.otPieza.piezaId);
+  const disponible = esPiezaComprada ? await getStockDisponible(piezaStock) : 0;
 
   await db.transaction(async (tx) => {
     await tx.insert(movimientoStock).values({
-      piezaId: row.otPieza.piezaId,
+      piezaId: piezaStock,
       tipo: "ingreso",
       cantidad: row.pedido.cantidad,
       otPiezaId: row.otPieza.id,
@@ -233,12 +236,12 @@ export async function registrarLlegadaPedido(input: {
     if (esPiezaComprada) {
       await tx
         .insert(stockPieza)
-        .values({ piezaId: row.otPieza.piezaId, cantidadDisponible: disponible + row.pedido.cantidad })
+        .values({ piezaId: piezaStock, cantidadDisponible: disponible + row.pedido.cantidad })
         .onConflictDoUpdate({
           target: stockPieza.piezaId,
           set: { cantidadDisponible: disponible + row.pedido.cantidad, updatedAt: ahora },
         });
-      await tx.insert(reservaStock).values({ otMaquinaId: row.otMaquinaId, piezaId: row.otPieza.piezaId, cantidad: row.pedido.cantidad });
+      await tx.insert(reservaStock).values({ otMaquinaId: row.otMaquinaId, piezaId: piezaStock, cantidad: row.pedido.cantidad });
     } else if (input.operacionCompraId) {
       // Tanda 2 (05/11): el material entra a Materia prima, reservado para esta pieza, y sale cuando arranca su
       // primer paso (`usarMateriaPrima`). La cantidad es "para cuántas piezas": la pieza no siempre tiene el

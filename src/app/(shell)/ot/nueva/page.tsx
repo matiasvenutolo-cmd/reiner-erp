@@ -103,14 +103,15 @@ export default async function GenerarOrdenPage({
         .innerJoin(conjunto, eq(conjunto.id, pieza.conjuntoId))
         .where(isNull(piezaConfiguracion.archivadaAt))
         .orderBy(asc(conjunto.codigo)),
-      db.select({ id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre }).from(pieza).orderBy(pieza.nombre),
+      db.select({ id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre }).from(pieza).where(isNull(pieza.versionDe)).orderBy(pieza.nombre),
       db
         .select({
           cfg: piezaConfiguracion.configuracionId,
           id: pieza.id,
           codigo: pieza.codigo,
           // Comentarios 03/12: una versión anterior se puede pedir como repuesto; se marca en el nombre.
-          nombre: sql<string>`case when ${piezaConfiguracion.archivadaAt} is null then ${pieza.nombre} else ${pieza.nombre} || ' (versión anterior)' end`,
+          // Comentarios 04/12: las variantes llevan su etiqueta y material (V2 · Plástico).
+          nombre: sql<string>`${pieza.nombre} || coalesce(' · ' || ${pieza.variante} || coalesce(' (' || ${pieza.material} || ')', ''), '') || case when ${piezaConfiguracion.archivadaAt} is null then '' else ' (versión anterior)' end`,
           conjunto: conjunto.nombre,
           conjuntoCodigo: conjunto.codigo,
           conjuntoId: conjunto.id,

@@ -208,7 +208,7 @@ export async function construirPlan(simular?: Simulacion): Promise<ContextoPlan>
           if (clase !== "fabricada" || p.tipo === "comprada") {
             const plazo = p.plazoCompraDias ?? plazoProveedor.get(p.proveedorHabitualId ?? "") ?? DEFAULT.plazoComercial;
             return {
-              otPiezaId: op.id, codigo: p.codigo, nombre: p.nombre, cantidad: cant, conjuntoId: op.otConjuntoId,
+              otPiezaId: op.id, codigo: p.codigo, nombre: p.variante ? `${p.nombre} · ${p.variante}` : p.nombre, cantidad: cant, conjuntoId: op.otConjuntoId,
               liberada: !!op.enviadaProduccionAt, tienePlano: !!(p.numeroPlano && p.revision), clase: clase === "fabricada" ? "comercial" : clase, sinRuta: false, pasos: [],
               compraEntera: { plazoDias: plazo, plazoSupuesto: p.plazoCompraDias == null && !plazoProveedor.get(p.proveedorHabitualId ?? ""), llegadaPrevista: llegadaPedido(plazo), pedido: !!pedidoAbierto, recibida: sinCompra.has(op.id) || pedidosPieza.some((x) => x.recibidoAt) },
             };
@@ -267,7 +267,7 @@ export async function construirPlan(simular?: Simulacion): Promise<ContextoPlan>
                 },
               ];
           return {
-            otPiezaId: op.id, codigo: p.codigo, nombre: p.nombre, cantidad: cant, conjuntoId: op.otConjuntoId,
+            otPiezaId: op.id, codigo: p.codigo, nombre: p.variante ? `${p.nombre} · ${p.variante}` : p.nombre, cantidad: cant, conjuntoId: op.otConjuntoId,
             liberada: !!op.enviadaProduccionAt, tienePlano: !!(p.numeroPlano && p.revision), clase: "fabricada" as const, sinRuta: !pasosRuta.length, pasos, compraEntera: null,
           };
         });

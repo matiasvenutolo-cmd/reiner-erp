@@ -2,7 +2,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { PestanasStock } from "@/components/ui/PestanasSecciones";
 import Link from "next/link";
 import { Aviso, Vacio } from "@/components/ui/Aviso";
-import { and, desc, eq, gt, like, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, like, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { reservaStock, otMaquina, movimientoStock, otPieza, otConjunto, pieza, stockConjunto, conjunto as conjuntoT, configuracion, cliente } from "@/lib/db/schema";
 import { redirect } from "next/navigation";
@@ -48,7 +48,7 @@ export default async function StockFinalizadoPage({
       .where(and(eq(movimientoStock.tipo, "ingreso"), like(movimientoStock.observacion, "Pieza terminada%")))
       .orderBy(movimientoStock.piezaId, desc(movimientoStock.fecha)),
     getUsuarioActual(),
-    db.select({ id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre }).from(pieza).where(eq(pieza.tipo, "fabricada")).orderBy(pieza.nombre),
+    db.select({ id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre }).from(pieza).where(and(eq(pieza.tipo, "fabricada"), isNull(pieza.versionDe))).orderBy(pieza.nombre),
   ]);
   const [conjuntosStock, maquinasTerminadas] = await Promise.all([
     db

@@ -21,6 +21,7 @@
  * estaba en curso antes de este sistema) — a confirmar con Julián/Horacio
  * antes de eliminar la tabla del todo (ver pregunta abierta en el backlog).
  */
+import { piezaVigente } from "./versiones";
 import { asc, eq, and, inArray, isNotNull, lt, gt, sql, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
@@ -554,7 +555,7 @@ export async function getPiezasStockBajo(): Promise<PiezaStockBajo[]> {
     })
     .from(pieza)
     .leftJoin(stockPieza, eq(stockPieza.piezaId, pieza.id))
-    .where(and(gt(pieza.stockMinimo, 0), lt(sql`coalesce(${stockPieza.cantidadDisponible}, 0)`, pieza.stockMinimo)));
+    .where(and(gt(pieza.stockMinimo, 0), isNull(pieza.versionDe), lt(sql`coalesce(${stockPieza.cantidadDisponible}, 0)`, pieza.stockMinimo)));
 }
 
 /**
@@ -571,6 +572,8 @@ export async function ingresarPiezaTerminada(input: { otPiezaId: string; cantida
     .innerJoin(otMaquina, eq(otMaquina.id, otConjunto.otMaquinaId))
     .where(eq(otPieza.id, input.otPiezaId));
   if (!row) return;
+  // Comentarios 04/12: el stock va sobre la pieza vigente aunque la orden siga con una versión guardada.
+  row.piezaId = await piezaVigente(row.piezaId);
   const disponible = await getStockDisponible(row.piezaId);
   const paraStock = row.destino === "stock";
   await db.transaction(async (tx) => {

@@ -7,10 +7,12 @@
  * terminadas?") se calcula donde ya se calculaba el estado del conjunto
  * (src/lib/data/ot.ts) — acá sólo se guarda y se lee el control en sí.
  */
+import { codigoConVariante } from "@/lib/variante";
 import { and, eq, desc, inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { controlArmado, procedimiento, usuario, otConjunto, otMaquina, otPieza, stockPieza, reservaStock, movimientoStock, stockConjunto, conjunto, proyectoEvento, pieza, piezaAdjunto } from "@/lib/db/schema";
 import { getOtMaquinaDetalle } from "./ot";
+import { piezasVigentes } from "./versiones";
 import type { Procedimiento, ParteCerrada } from "@/lib/db/schema";
 
 export async function getProcedimientos(): Promise<Procedimiento[]> {
@@ -136,7 +138,11 @@ async function entrarConjuntoAlStock(otConjuntoId: string, usuarioId: string): P
   if (!oc) return;
   const [ya] = await db.select({ id: stockConjunto.id }).from(stockConjunto).where(eq(stockConjunto.otConjuntoId, otConjuntoId));
   if (ya) return;
-  const piezas = await db.select().from(otPieza).where(eq(otPieza.otConjuntoId, otConjuntoId));
+  // Comentarios 04/12: el stock y las reservas van sobre la pieza vigente aunque la orden siga con una versión guardada.
+  const piezas = await db.select().from(otPieza).where(eq(otPieza.otConjuntoId, otConjuntoId)).then(async (ps) => {
+    const vig = await piezasVigentes(ps.map((x) => x.piezaId));
+    return ps.map((x) => ({ ...x, piezaId: vig.get(x.piezaId) ?? x.piezaId }));
+  });
   const paraStock = oc.m.destino === "stock";
   await db.transaction(async (tx) => {
     for (const p of piezas) {
@@ -194,6 +200,8 @@ export async function armarListaPartes(otMaquinaId: string): Promise<ParteCerrad
   // La misma pieza dos veces en un conjunto (por ejemplo, sumada como pieza suelta) va en una sola fila.
   const unicas = new Map<string, ParteCerrada>();
   for (const f of filas) {
+    // Comentarios 04/12: la variante que la orden no lleva quedó con cantidad 0.
+    if (f.op.cantidadNecesaria <= 0) continue;
     const k = `${f.oc.id}|${f.p.id}`;
     const ya = unicas.get(k);
     if (ya) ya.cantidad += f.op.cantidadNecesaria;
@@ -201,7 +209,7 @@ export async function armarListaPartes(otMaquinaId: string): Promise<ParteCerrad
       unicas.set(k, {
       conjuntoCodigo: f.conj?.codigo ?? f.oc.codigo,
       conjuntoNombre: f.conj?.nombre ?? "",
-      codigo: f.p.codigo,
+      codigo: codigoConVariante(f.p.codigo, f.p.variante),
       nombre: f.p.nombre,
       cantidad: f.op.cantidadNecesaria,
       numeroPlano: f.p.numeroPlano,

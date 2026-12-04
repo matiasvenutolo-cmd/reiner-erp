@@ -31,6 +31,7 @@ import {
   centroTrabajo,
   registroOperacion,
 } from "@/lib/db/schema";
+import { avisarCambioAOrdenes } from "./versiones";
 import type { Modelo, Configuracion, Conjunto, Pieza, Proceso, PiezaNota, PiezaAdjunto } from "@/lib/db/schema";
 
 /**
@@ -108,7 +109,7 @@ export async function getPiezasPorConfiguracion(
 
 export async function getPiezasPorConjunto(conjuntoId: string, modeloId?: string): Promise<Pieza[]> {
   if (!modeloId) {
-    return db.select().from(pieza).where(eq(pieza.conjuntoId, conjuntoId));
+    return db.select().from(pieza).where(and(eq(pieza.conjuntoId, conjuntoId), isNull(pieza.versionDe)));
   }
   // El modelo de una pieza no es un campo propio: se infiere por qué
   // configuraciones (y por lo tanto qué modelo) la usan.
@@ -329,7 +330,7 @@ export async function eliminarAdjuntoPieza(id: string): Promise<void> {
 }
 
 export async function getPiezas(modeloId?: string): Promise<Pieza[]> {
-  if (!modeloId) return db.select().from(pieza);
+  if (!modeloId) return db.select().from(pieza).where(isNull(pieza.versionDe));
   return getPiezasPorModelo(modeloId);
 }
 
@@ -465,7 +466,8 @@ export async function buscarPiezas(query: string, limite = 30): Promise<Pieza[]>
   return db
     .select()
     .from(pieza)
-    .where(or(sql`${sinAcento(pieza.codigo)} like ${patron}`, sql`${sinAcento(pieza.nombre)} like ${patron}`))
+    // Comentarios 04/12: las versiones guardadas no se buscan (se ven desde la ficha de la pieza vigente).
+    .where(and(isNull(pieza.versionDe), or(sql`${sinAcento(pieza.codigo)} like ${patron}`, sql`${sinAcento(pieza.nombre)} like ${patron}`)))
     .limit(limite);
 }
 
@@ -499,7 +501,9 @@ export async function crearPiezaEnConjunto(input: NuevaPiezaInput, usuarioId: st
   const codigo = input.codigo.trim();
   if (!codigo || !input.nombre.trim()) throw new Error("Faltan el código o el nombre de la pieza.");
   if (!Number.isInteger(input.cantidad) || input.cantidad < 1) throw new Error("La cantidad por máquina tiene que ser 1 o más.");
-  const [existente] = await db.select().from(pieza).where(or(eq(pieza.id, codigo), eq(pieza.codigo, codigo)));
+  const mismas = await db.select().from(pieza).where(and(isNull(pieza.versionDe), or(eq(pieza.id, codigo), eq(pieza.codigo, codigo))));
+  if (mismas.length > 1) throw new Error(`El código ${codigo} tiene variantes (${mismas.map((m) => m.variante).join(", ")}): agregalas desde la ficha de la pieza.`);
+  const [existente] = mismas;
   if (existente && existente.conjuntoId !== input.conjuntoId) throw new Error(`El código ${codigo} ya existe en otro conjunto (${existente.nombre}).`);
   if (existente) {
     const [ya] = await db.select().from(piezaConfiguracion).where(and(eq(piezaConfiguracion.piezaId, existente.id), eq(piezaConfiguracion.configuracionId, input.configuracionId)));
@@ -559,9 +563,11 @@ export async function getOrdenesEnCursoDePieza(piezaId: string): Promise<{ id: s
   const filas = await db
     .selectDistinct({ id: otMaquina.id, codigo: otMaquina.codigo, configuracionId: otMaquina.configuracionId, estadoProyecto: otMaquina.estadoProyecto })
     .from(otPieza)
+    .innerJoin(pieza, eq(pieza.id, otPieza.piezaId))
     .innerJoin(otConjunto, eq(otConjunto.id, otPieza.otConjuntoId))
     .innerJoin(otMaquina, eq(otMaquina.id, otConjunto.otMaquinaId))
-    .where(and(eq(otPieza.piezaId, piezaId), sql`${otPieza.cantidadAFabricar} > 0`, inArray(otMaquina.estadoProyecto, ["borrador", "activo", "en_montaje", "pausado"])));
+    // Comentarios 04/12: también las órdenes que siguen con una versión guardada de la pieza.
+    .where(and(or(eq(otPieza.piezaId, piezaId), eq(pieza.versionDe, piezaId)), sql`${otPieza.cantidadAFabricar} > 0`, inArray(otMaquina.estadoProyecto, ["borrador", "activo", "en_montaje", "pausado"])));
   return filas;
 }
 
@@ -578,21 +584,9 @@ async function nombreMaquina(configuracionId: string): Promise<string> {
 export async function registrarCambioPieza(piezaId: string, usuarioId: string, texto: string, opciones: { avisarOrdenes?: boolean } = {}): Promise<void> {
   const [p] = await db.select({ revision: pieza.revision }).from(pieza).where(eq(pieza.id, piezaId));
   await db.insert(piezaCambio).values({ piezaId, usuarioId, texto, revision: p?.revision ?? null });
-  if (opciones.avisarOrdenes) await avisarCambioRuta(piezaId, usuarioId, texto.replace(/^Hoja de ruta: /, ""), p?.revision ?? null);
+  if (opciones.avisarOrdenes) await avisarCambioAOrdenes(piezaId, usuarioId, texto.replace(/^Hoja de ruta: /, ""), p?.revision ?? null);
 }
 
-/** Un aviso por orden en curso (no borradores). Si ya hay uno sin ver de la misma pieza, el cambio se le suma. */
-async function avisarCambioRuta(piezaId: string, usuarioId: string, cambio: string, revision: string | null): Promise<void> {
-  const ordenes = (await getOrdenesEnCursoDePieza(piezaId)).filter((o) => o.estadoProyecto !== "borrador");
-  for (const o of ordenes) {
-    const [abierto] = await db
-      .select({ id: avisoRuta.id, cambios: avisoRuta.cambios })
-      .from(avisoRuta)
-      .where(and(eq(avisoRuta.otMaquinaId, o.id), eq(avisoRuta.piezaId, piezaId), isNull(avisoRuta.vistoAt)));
-    if (abierto) await db.update(avisoRuta).set({ cambios: [...abierto.cambios, cambio], revision, usuarioId, updatedAt: new Date() }).where(eq(avisoRuta.id, abierto.id));
-    else await db.insert(avisoRuta).values({ otMaquinaId: o.id, piezaId, cambios: [cambio], revision, usuarioId });
-  }
-}
 
 /**
  * Comentarios 03/12 — si ingeniería cambia el centro de un paso, las tareas de ese paso que estaban asignadas a un
@@ -629,7 +623,24 @@ export async function liberarTareasPorCambioDeCentro(operacionId: string): Promi
   return libres.length;
 }
 
-export type AvisoRutaVista = { id: string; otMaquinaId: string; orden: string; piezaId: string; pieza: string; codigo: string; revision: string | null; cambios: string[]; quien: string; cuando: Date; vistoPor: string | null; vistoAt: Date | null };
+export type AvisoRutaVista = {
+  id: string;
+  otMaquinaId: string;
+  orden: string;
+  piezaId: string;
+  pieza: string;
+  codigo: string;
+  variante: string | null;
+  revision: string | null;
+  cambios: string[];
+  quien: string;
+  cuando: Date;
+  vistoPor: string | null;
+  vistoAt: Date | null;
+  pregunta: boolean;
+  decision: string | null;
+  versionId: string | null;
+};
 
 /** Avisos de cambios de hoja de ruta: los sin ver (Gestión) o los de una orden (pantalla de la orden). */
 export async function getAvisosRuta(filtro: { otMaquinaId?: string; soloSinVer?: boolean }): Promise<AvisoRutaVista[]> {
@@ -643,12 +654,16 @@ export async function getAvisosRuta(filtro: { otMaquinaId?: string; soloSinVer?:
       piezaId: avisoRuta.piezaId,
       pieza: pieza.nombre,
       codigo: pieza.codigo,
+      variante: pieza.variante,
       revision: avisoRuta.revision,
       cambios: avisoRuta.cambios,
       quien: usuario.nombre,
       cuando: avisoRuta.updatedAt,
       vistoPor: visto,
       vistoAt: avisoRuta.vistoAt,
+      pregunta: avisoRuta.pregunta,
+      decision: avisoRuta.decision,
+      versionId: avisoRuta.versionId,
     })
     .from(avisoRuta)
     .innerJoin(otMaquina, eq(otMaquina.id, avisoRuta.otMaquinaId))
@@ -788,4 +803,49 @@ export async function crearMaquinaCopiando(input: { desdeId: string; codigo: str
 export async function renombrarMaquina(id: string, nombre: string): Promise<void> {
   if (!nombre.trim()) throw new Error("El nombre no puede quedar vacío.");
   await db.update(configuracion).set({ nombre: nombre.trim() }).where(eq(configuracion.id, id));
+}
+
+// ── Comentarios 04/12: variantes (V1, V2…) ────────────────────────────────────
+
+/**
+ * Variante nueva del mismo código: mismo plano, otro material. Se copia la pieza con su hoja de ruta, sus tiempos,
+ * sus archivos y las máquinas donde va; después ingeniería ajusta lo que cambia. La primera variante de un código
+ * pasa a llamarse V1. Al lanzar una orden con las dos, el sistema pregunta cuál lleva.
+ */
+export async function crearVariante(piezaId: string, material: string | null, usuarioId: string): Promise<string> {
+  const [p] = await db.select().from(pieza).where(eq(pieza.id, piezaId));
+  if (!p || p.versionDe) throw new Error("Elegí la versión vigente de la pieza.");
+  const hermanas = await db.select({ id: pieza.id, variante: pieza.variante }).from(pieza).where(and(eq(pieza.codigo, p.codigo), isNull(pieza.versionDe)));
+  const n = Math.max(1, ...hermanas.map((h) => Number(/^V(\d+)$/.exec(h.variante ?? "")?.[1] ?? 1))) + 1;
+  const variante = `V${n}`;
+  let id = `${p.codigo}-${variante}`;
+  for (let i = 2; (await db.select({ id: pieza.id }).from(pieza).where(eq(pieza.id, id))).length; i++) id = `${p.codigo}-${variante}-${i}`;
+  await db.transaction(async (tx) => {
+    if (!p.variante) await tx.update(pieza).set({ variante: "V1" }).where(eq(pieza.id, p.id));
+    const { id: _id, ...datos } = p;
+    void _id;
+    await tx.insert(pieza).values({ ...datos, id, variante, material: material ?? p.material });
+    for (const paso of await tx.select().from(operacion).where(eq(operacion.piezaId, p.id))) {
+      await tx.insert(operacion).values({ ...paso, id: `${id}-op-${crypto.randomUUID().slice(0, 8)}`, piezaId: id });
+    }
+    const maquinas = await tx.select().from(piezaConfiguracion).where(and(eq(piezaConfiguracion.piezaId, p.id), isNull(piezaConfiguracion.archivadaAt)));
+    if (maquinas.length) await tx.insert(piezaConfiguracion).values(maquinas.map((m) => ({ ...m, piezaId: id })));
+    for (const a of await tx.select().from(piezaAdjunto).where(eq(piezaAdjunto.piezaId, p.id))) {
+      const { id: _a, ...resto } = a;
+      void _a;
+      await tx.insert(piezaAdjunto).values({ ...resto, piezaId: id });
+    }
+  });
+  await registrarCambioPieza(id, usuarioId, `Variante ${variante} creada a partir de ${p.variante ?? "V1"}${material ? ` · material ${material}` : ""}`);
+  await registrarCambioPieza(p.id, usuarioId, `${p.variante ? "" : "Pasa a ser la V1 · "}se creó la variante ${variante}${material ? ` (${material})` : ""}`);
+  return id;
+}
+
+/** Las variantes vigentes de un código (V1, V2…), para la ficha de la pieza. */
+export async function getVariantes(codigo: string) {
+  return db
+    .select({ id: pieza.id, variante: pieza.variante, material: pieza.material, revision: pieza.revision })
+    .from(pieza)
+    .where(and(eq(pieza.codigo, codigo), isNull(pieza.versionDe)))
+    .orderBy(asc(pieza.variante));
 }

@@ -280,8 +280,10 @@ export const procedimiento = pgTable("procedimiento", {
 });
 
 export const pieza = pgTable("pieza", {
-  id: text("id").primaryKey(), // = codigo (ej. "PS01CB124s001", "RD001108S001")
-  codigo: text("codigo").notNull().unique(),
+  id: text("id").primaryKey(), // = codigo (ej. "PS01CB124s001", "RD001108S001"); una variante: "<codigo>-V2"
+  // Comentarios 04/12: el código ya no es único — las variantes (V1, V2…) lo comparten, igual que las versiones
+  // guardadas. Único: (codigo, variante) entre las piezas vigentes (índice parcial creado por SQL).
+  codigo: text("codigo").notNull(),
   nombre: text("nombre").notNull(),
   conjuntoId: text("conjunto_id")
     .notNull()
@@ -303,6 +305,15 @@ export const pieza = pgTable("pieza", {
   tamanoLote: integer("tamano_lote"), // v2 usabilidad — lote por defecto para partir tareas grandes
   // Pathname del blob, no URL completa (ver runbook §A5).
   fotoPathname: text("foto_pathname"),
+  /** Comentarios 04/12 — variante del mismo código (V1, V2…): mismo plano, otro material, cada una con su hoja de ruta y tiempos. */
+  variante: text("variante"),
+  /**
+   * Comentarios 04/12 — versión guardada: copia de la pieza `versionDe` tal como era (hoja de ruta incluida) antes de
+   * un cambio de ingeniería. Las órdenes ya lanzadas siguen con ella hasta que producción acepte el cambio.
+   */
+  versionDe: text("version_de"),
+  versionAt: timestamp("version_at"),
+  versionMotivo: text("version_motivo"),
 });
 
 /**
@@ -353,6 +364,13 @@ export const avisoRuta = pgTable("aviso_ruta", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
   vistoPorId: text("visto_por_id").references(() => usuario.id),
   vistoAt: timestamp("visto_at"),
+  /**
+   * Comentarios 04/12 — con pregunta: la pieza todavía no arrancó en esa orden, así que producción decide si aplica
+   * el cambio. Mientras tanto la orden sigue con `versionId` (la versión con que se lanzó).
+   */
+  pregunta: boolean("pregunta").notNull().default(false),
+  versionId: text("version_id"),
+  decision: text("decision"), // aplicar | mantener
 });
 
 export const piezaNota = pgTable("pieza_nota", {

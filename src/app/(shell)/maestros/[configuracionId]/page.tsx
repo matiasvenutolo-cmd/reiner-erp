@@ -68,7 +68,8 @@ export default async function ConfiguracionPage({
                 <td className="px-4 py-2.5 text-foreground-muted font-mono text-xs">{conjunto.codigo}</td>
                 <td className="px-4 py-2.5 text-right tabular-nums">{aProducir}</td>
                 <td className="px-4 py-2.5 text-right tabular-nums">
-                  {aComprar > 0 ? <span className="badge-estado bg-accent-soft text-accent">{aComprar}</span> : "—"}
+                  {/* Reunión 04/12: un número común; el círculo parecía tareas pendientes. */}
+                  {aComprar > 0 ? aComprar : "—"}
                 </td>
                 <td className="px-4 py-2.5 text-right">
                   <Link

@@ -80,7 +80,7 @@ function FilaPieza({ x, hoy, volver }: { x: PiezaOrden; hoy: string; volver: str
   );
 }
 
-type Params = { ok?: string; error?: string; temprana?: string; entrega?: string; prioridad?: string; causas?: string; quitar?: string };
+type Params = { ok?: string; error?: string; temprana?: string; entrega?: string; prioridad?: string; causas?: string; quitar?: string; descartarVariantes?: string };
 
 /**
  * Detalle de una orden. Carga por bloques (simplificación §4.6): el encabezado sale de una consulta
@@ -159,7 +159,7 @@ type FilaOrden = { m: typeof otMaquina.$inferSelect; config: string | null; clie
 type Evento = { e: typeof proyectoEvento.$inferSelect; nombre: string | null };
 
 async function CuerpoOrden({ id, sp, fila, eventos, puedeCerrar }: { id: string; sp: Params; fila: FilaOrden; eventos: Evento[]; puedeCerrar: boolean }) {
-  const { ok, error, temprana, entrega: entregaPedida, prioridad: prioridadPedida, causas: causasTexto, quitar } = sp;
+  const { ok, error, temprana, entrega: entregaPedida, prioridad: prioridadPedida, causas: causasTexto, quitar, descartarVariantes } = sp;
   const plan = await getPlan();
   const m = fila.m;
   const p = plan.resultado.proyectos.find((x) => x.id === id);
@@ -186,13 +186,27 @@ async function CuerpoOrden({ id, sp, fila, eventos, puedeCerrar }: { id: string;
   // ── Borrador: activar ──────────────────────────────────────────────────
   if (!p) {
     const piezas = await db
-      .select({ id: otPieza.id, codigo: pieza.codigo, nombre: pieza.nombre, cant: otPieza.cantidadAFabricar, conjunto: conjunto.nombre, conjuntoCodigo: conjunto.codigo })
+      .select({
+        id: otPieza.id,
+        codigo: pieza.codigo,
+        variante: pieza.variante,
+        material: pieza.material,
+        nombre: pieza.nombre,
+        cant: otPieza.cantidadAFabricar,
+        necesaria: otPieza.cantidadNecesaria,
+        otConjuntoId: otPieza.otConjuntoId,
+        conjunto: conjunto.nombre,
+        conjuntoCodigo: conjunto.codigo,
+      })
       .from(otPieza)
       .innerJoin(otConjunto, eq(otConjunto.id, otPieza.otConjuntoId))
       .innerJoin(conjunto, eq(conjunto.id, otConjunto.conjuntoId))
       .innerJoin(pieza, eq(pieza.id, otPieza.piezaId))
       .where(eq(otConjunto.otMaquinaId, id));
-    const aFabricar = piezas.filter((x) => x.cant > 0);
+    // Comentarios 04/12: un código con varias variantes (V1, V2…) en el mismo conjunto: hay que elegir cuál lleva.
+    const gruposVariante = [...Map.groupBy(piezas.filter((x) => x.variante && x.necesaria > 0), (x) => `${x.otConjuntoId}__${x.codigo}`)].filter(([, xs]) => xs.length > 1);
+    const enGrupo = new Set(gruposVariante.flatMap(([, xs]) => xs.map((x) => x.id)));
+    const aFabricar = piezas.filter((x) => x.cant > 0 && !enGrupo.has(x.id));
     const porConjunto = new Map<string, typeof aFabricar>();
     for (const x of aFabricar) porConjunto.set(`${x.conjuntoCodigo} ${x.conjunto}`, [...(porConjunto.get(`${x.conjuntoCodigo} ${x.conjunto}`) ?? []), x]);
     return (
@@ -228,6 +242,7 @@ async function CuerpoOrden({ id, sp, fila, eventos, puedeCerrar }: { id: string;
                     <input type="hidden" name="fechaEntrega" value={f} />
                     <input type="hidden" name="prioridad" value={prioridadPedida ?? "normal"} />
                     <input type="hidden" name="quitar" value={quitar ?? ""} />
+                    <input type="hidden" name="descartarVariantes" value={descartarVariantes ?? ""} />
                     <input type="hidden" name="confirmado" value="1" />
                     <button className={i === 0 ? "btn-secundario" : "btn"}>{i === 0 ? `Mantener el ${fechaCorta(f, hoy)}` : `Cambiar al ${fechaCorta(f, hoy)}`}</button>
                   </form>
@@ -268,10 +283,39 @@ async function CuerpoOrden({ id, sp, fila, eventos, puedeCerrar }: { id: string;
               <div>
                 <span className="etiqueta">Cubiertas con stock</span>
                 <p className="text-sm">
-                  {piezas.length - aFabricar.length} de {piezas.length} piezas ya están en el almacén y no generan tareas.
+                  {piezas.filter((x) => !enGrupo.has(x.id)).length - aFabricar.length} de {piezas.filter((x) => !enGrupo.has(x.id)).length} piezas ya están en el almacén y no generan tareas.
                 </p>
               </div>
             </div>
+            {gruposVariante.length > 0 && (
+              <div className="border border-accent rounded-lg p-3 space-y-3">
+                <div>
+                  <div className="text-sm font-semibold">¿Qué variante lleva esta orden?</div>
+                  <p className="text-xs text-foreground-muted">Estas piezas tienen más de una variante (mismo código y plano, otro material). Elegí una por pieza.</p>
+                </div>
+                {gruposVariante.map(([clave, xs]) => (
+                  <fieldset key={clave} className="text-sm">
+                    <legend className="font-medium">
+                      {capitalizar(xs[0].nombre)} <span className="font-mono text-xs text-foreground-muted">{xs[0].codigo}</span>{" "}
+                      <span className="text-xs text-foreground-muted">· {xs[0].conjuntoCodigo} {xs[0].conjunto}</span>
+                    </legend>
+                    <div className="flex flex-wrap gap-x-5 gap-y-1 mt-1">
+                      {xs
+                        .sort((a, b) => (a.variante ?? "").localeCompare(b.variante ?? ""))
+                        .map((x) => (
+                          <label key={x.id} className="flex items-center gap-2">
+                            <input type="radio" name={`variante__${clave}`} value={x.id} required className="accent-accent" />
+                            <span>
+                              <b>{x.variante}</b>
+                              {x.material ? ` · ${x.material}` : ""}
+                            </span>
+                          </label>
+                        ))}
+                    </div>
+                  </fieldset>
+                ))}
+              </div>
+            )}
             {aFabricar.length > 0 && (
               <details className="border border-border rounded-lg p-3">
                 <summary className="cursor-pointer text-sm font-semibold">Elegir variantes: destildá las piezas que este pedido no lleva ({aFabricar.length} a fabricar)</summary>

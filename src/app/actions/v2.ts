@@ -1,4 +1,5 @@
 "use server";
+import { prepararCambio } from "@/lib/data/versiones";
 import { registrarCambioPieza } from "@/lib/data/maestros";
 import { puedeEditarMaestros } from "@/lib/permisos";
 
@@ -9,7 +10,7 @@ import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   otMaquina, planAjuste, asignacionTrabajo, proyectoEvento, proceso, centroTrabajo, feriado, ausencia, montajeConjunto, configuracion,
-  parametro, pieza, operacion, pedidoCompra, proveedor, proveedorServicio, reservaStock, articuloStock, otPieza, tareaLote, semanaConfirmada,
+  parametro, pieza, operacion, pedidoCompra, proveedor, proveedorServicio, reservaStock, articuloStock, otPieza, otConjunto, tareaLote, semanaConfirmada,
 } from "@/lib/db/schema";
 import { getUsuarioActual, getUsuarioDePlanta } from "@/lib/session";
 import { enviarAProduccion } from "@/lib/data/ot";
@@ -160,9 +161,38 @@ export async function confirmarSemanaAction(fd: FormData) {
 
 // ── Proyectos ─────────────────────────────────────────────────────────────
 
+/**
+ * Comentarios 04/12 — variantes elegidas al activar: en cada grupo (mismo código en el mismo conjunto) la elegida
+ * queda y las otras salen de la orden (cantidad 0 y sin reserva).
+ */
+async function variantesDescartadas(fd: FormData, otMaquinaId: string): Promise<string[]> {
+  const previas = t(fd, "descartarVariantes").split(",").filter(Boolean);
+  const elegidas = [...fd.entries()].filter(([k]) => k.startsWith("variante__")).map(([, v]) => String(v));
+  const filas = await db
+    .select({ id: otPieza.id, otConjuntoId: otPieza.otConjuntoId, codigo: pieza.codigo, variante: pieza.variante, necesaria: otPieza.cantidadNecesaria })
+    .from(otPieza)
+    .innerJoin(pieza, eq(pieza.id, otPieza.piezaId))
+    .innerJoin(otConjunto, eq(otConjunto.id, otPieza.otConjuntoId))
+    .where(eq(otConjunto.otMaquinaId, otMaquinaId));
+  const grupos = [...Map.groupBy(filas.filter((x) => x.variante && x.necesaria > 0 && !previas.includes(x.id)), (x) => `${x.otConjuntoId}__${x.codigo}`)].filter(([, xs]) => xs.length > 1);
+  const descartar = [...previas];
+  for (const [, xs] of grupos) {
+    const elegida = xs.find((x) => elegidas.includes(x.id));
+    if (!elegida) throw new Error(`Elegí qué variante lleva la orden (${xs[0].codigo}: ${xs.map((x) => x.variante).join(" o ")}).`);
+    descartar.push(...xs.filter((x) => x.id !== elegida.id).map((x) => x.id));
+  }
+  return descartar;
+}
+
 export async function activarProyectoAction(fd: FormData) {
   const u = await getUsuarioDePlanta();
   const id = t(fd, "id");
+  let descartar: string[];
+  try {
+    descartar = await variantesDescartadas(fd, id);
+  } catch (e) {
+    redirect(`/proyectos/${id}?error=${encodeURIComponent(e instanceof Error ? e.message : "Elegí las variantes.")}`);
+  }
   // Plan factible (§1.4): antes de activar, se calcula hacia adelante desde hoy. Si no llega, se pregunta.
   const entregaPedida = t(fd, "fechaEntrega");
   if (entregaPedida && !fd.has("confirmado")) {
@@ -175,7 +205,7 @@ export async function activarProyectoAction(fd: FormData) {
         if (causas.length >= 3) break;
         if (!causas.some((k) => JSON.stringify(k) === JSON.stringify(c.causa))) causas.push(c.causa!);
       }
-      const q = new URLSearchParams({ temprana: pp.finEstimado, entrega: entregaPedida, prioridad, causas: JSON.stringify(causas.slice(0, 3)), quitar: fd.getAll("quitarOtPiezaId").map(String).join(",") });
+      const q = new URLSearchParams({ temprana: pp.finEstimado, entrega: entregaPedida, prioridad, causas: JSON.stringify(causas.slice(0, 3)), quitar: fd.getAll("quitarOtPiezaId").map(String).join(","), descartarVariantes: descartar.join(",") });
       redirect(`/proyectos/${id}?${q}`);
     }
   }
@@ -184,11 +214,17 @@ export async function activarProyectoAction(fd: FormData) {
     if (!entrega) throw new Error("La fecha de entrega comprometida es obligatoria para confirmar la orden.");
     const quitar = [...fd.getAll("quitarOtPiezaId").map(String), ...t(fd, "quitar").split(",")].filter(Boolean);
     if (quitar.length) await db.update(otPieza).set({ cantidadAFabricar: 0 }).where(inArray(otPieza.id, quitar));
+    if (descartar.length) {
+      // La variante que no lleva sale de la orden: no se fabrica, no cuenta en el cierre ni en la lista de partes.
+      const fuera = await db.select({ piezaId: otPieza.piezaId }).from(otPieza).where(inArray(otPieza.id, descartar));
+      await db.update(otPieza).set({ cantidadAFabricar: 0, cantidadNecesaria: 0 }).where(inArray(otPieza.id, descartar));
+      if (fuera.length) await db.delete(reservaStock).where(and(eq(reservaStock.otMaquinaId, id), inArray(reservaStock.piezaId, fuera.map((f) => f.piezaId))));
+    }
     await db
       .update(otMaquina)
       .set({ fechaEntrega: entrega, prioridad: t(fd, "prioridad") === "alta" ? "alta" : "normal", estadoProyecto: "activo", fechaInicioProyecto: hoyISO(), destino: (t(fd, "destino") as "maquina") || undefined })
       .where(eq(otMaquina.id, id));
-    await db.insert(proyectoEvento).values({ otMaquinaId: id, tipo: "activado", texto: `Activado con entrega ${entrega}${quitar.length ? ` · ${plural(quitar.length, "pieza")} destildada${quitar.length === 1 ? "" : "s"} (variantes)` : ""}`, usuarioId: u.id });
+    await db.insert(proyectoEvento).values({ otMaquinaId: id, tipo: "activado", texto: `Activado con entrega ${entrega}${quitar.length ? ` · ${plural(quitar.length, "pieza")} destildada${quitar.length === 1 ? "" : "s"}` : ""}${descartar.length ? ` · ${plural(descartar.length, "variante")} que no lleva` : ""}`, usuarioId: u.id });
     const alPlan = await entrarAlPlanSolas({ otMaquinaId: id }, u.id);
     return `Orden activa: ya tiene tareas y compras con fecha${alPlan ? ` · ${plural(alPlan, "pieza")} con material entr${alPlan === 1 ? "ó" : "aron"} al plan` : ""}.`;
   });
@@ -523,7 +559,16 @@ export async function guardarArticuloPiezaAction(fd: FormData) {
   const id = t(fd, "piezaId");
   await correr(`/maestros/pieza/${id}`, async () => {
     const clase = ["fabricada", "a_medida", "comercial"].includes(t(fd, "clase")) ? t(fd, "clase") : "fabricada";
-    const [antes] = await db.select({ clase: pieza.clase, material: pieza.material }).from(pieza).where(eq(pieza.id, id));
+    const [antes] = await db.select({ clase: pieza.clase, material: pieza.material, materialCantidad: pieza.materialCantidad, materialUnidad: pieza.materialUnidad }).from(pieza).where(eq(pieza.id, id));
+    // Comentarios 04/12: cambiar la clase o la materia prima (no completarla) es un cambio para las órdenes lanzadas.
+    const materialNuevo = t(fd, "material") || null;
+    const cambia =
+      !!antes &&
+      (antes.clase !== clase ||
+        (!!antes.material && antes.material !== materialNuevo) ||
+        (antes.materialCantidad != null && antes.materialCantidad !== n(fd, "materialCantidad")) ||
+        (!!antes.materialUnidad && antes.materialUnidad !== (t(fd, "materialUnidad") || null)));
+    if (cambia) await prepararCambio(id, "Antes del cambio de tipo o materia prima");
     await db
       .update(pieza)
       .set({
@@ -541,8 +586,9 @@ export async function guardarArticuloPiezaAction(fd: FormData) {
       })
       .where(eq(pieza.id, id));
     const nombreClase: Record<string, string> = { fabricada: "se fabrica en REINER", a_medida: "a medida (la fabrica un proveedor)", comercial: "comercial (se compra hecha)" };
-    if (antes && antes.clase !== clase) await registrarCambioPieza(id, u.id, `Tipo: ${nombreClase[antes.clase] ?? antes.clase} → ${nombreClase[clase]}`);
-    if (antes && (antes.material ?? "") !== (t(fd, "material") || "")) await registrarCambioPieza(id, u.id, `Material: ${antes.material || "—"} → ${t(fd, "material") || "—"}`);
+    if (antes && antes.clase !== clase) await registrarCambioPieza(id, u.id, `Tipo: ${nombreClase[antes.clase] ?? antes.clase} → ${nombreClase[clase]}`, { avisarOrdenes: true });
+    if (antes && (antes.material ?? "") !== (t(fd, "material") || "")) await registrarCambioPieza(id, u.id, `Materia prima: ${antes.material || "—"} → ${t(fd, "material") || "—"}`, { avisarOrdenes: !!antes.material });
+    else if (cambia && antes.clase === clase) await registrarCambioPieza(id, u.id, `Materia prima: cantidad o unidad cambiada`, { avisarOrdenes: true });
     return "Tipo de artículo y materia prima guardados.";
   });
 }

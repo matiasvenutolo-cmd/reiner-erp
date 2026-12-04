@@ -24,8 +24,8 @@ import {
   actualizarCantidadEnConfiguracion,
   quitarPiezaDeConfiguracion,
   archivarPiezaEnConfiguracion,
-  liberarTareasPorCambioDeCentro,
-  centroEfectivoDeOperacion,
+  getRoutingPieza,
+  crearVariante,
   nombreCentro,
   marcarAvisoRutaVisto,
   crearConjunto,
@@ -40,6 +40,7 @@ import { subirAdjunto, eliminarAdjunto } from "@/lib/blob";
 import { puedeEditarMaestros } from "@/lib/permisos";
 import { entrarAlPlanSolas } from "@/lib/data/entrada-plan";
 import { siguienteRevision } from "@/lib/revision";
+import { prepararCambio, decidirCambio, type CambioPreparado } from "@/lib/data/versiones";
 
 /** Un rechazo esperable (ej. borrar un paso ya trabajado) vuelve a la ficha con el motivo, no a una pantalla de error. */
 async function conErrorEnPieza(piezaId: string, fn: () => Promise<void>) {
@@ -65,7 +66,17 @@ async function exigirEditorMaestros() {
 /** Versiones (diciembre 2026): "Campo: antes → después" en el historial de la pieza, si cambió algo. */
 async function anotarCambio(piezaId: string, usuarioId: string, campo: string, antes: string | null | undefined, despues: string | null | undefined) {
   if ((antes ?? "") === (despues ?? "")) return;
-  await registrarCambioPieza(piezaId, usuarioId, `${campo}: ${antes || "—"} → ${despues || "—"}`);
+  // Completar un dato que faltaba no es un cambio para las órdenes; cambiar uno que ya estaba, sí (comentarios 04/12).
+  await registrarCambioPieza(piezaId, usuarioId, `${campo}: ${antes || "—"} → ${despues || "—"}`, { avisarOrdenes: !!antes });
+}
+
+/**
+ * Comentarios 04/12 — antes de un cambio de ingeniería: si la pieza ya está en órdenes lanzadas, se guarda la versión
+ * actual y esas órdenes siguen con ella hasta que producción decida. Completar un dato que faltaba no cuenta.
+ */
+async function antesDeCambiar(piezaId: string, motivo: string, cambia = true): Promise<CambioPreparado> {
+  if (!cambia) return { op: (id) => id, versionId: null };
+  return prepararCambio(piezaId, motivo);
 }
 
 export async function actualizarMaterialAction(formData: FormData) {
@@ -75,6 +86,7 @@ export async function actualizarMaterialAction(formData: FormData) {
   if (!piezaId) throw new Error("Falta la pieza.");
 
   const antes = await getPieza(piezaId);
+  await antesDeCambiar(piezaId, `Antes del cambio de material (${antes?.material ?? "—"} → ${material || "—"})`, !!antes?.material && antes.material !== material);
   await actualizarMaterialPieza(piezaId, material);
   await anotarCambio(piezaId, u.id, "Material", antes?.material, material);
   revalidatePath(`/maestros/pieza/${piezaId}`);
@@ -89,6 +101,7 @@ export async function actualizarRevisionAction(formData: FormData) {
   if (revision && !/^[A-Z]\d+$/.test(revision)) redirect(`/maestros/pieza/${piezaId}?error=${encodeURIComponent("La revisión va con una letra y un número, por ejemplo A1, A2 o B1.")}`);
 
   const antes = await getPieza(piezaId);
+  if (antes?.revision && antes.revision !== revision) await prepararCambio(piezaId, `Revisión ${antes.revision}`, { siempre: true });
   await actualizarRevisionPieza(piezaId, revision);
   await anotarCambio(piezaId, u.id, "Revisión", antes?.revision, revision);
   // Con plano y revisión, las piezas de órdenes activas que sólo esperaban eso entran solas al plan.
@@ -103,6 +116,7 @@ export async function actualizarNumeroPlanoAction(formData: FormData) {
   if (!piezaId) throw new Error("Falta la pieza.");
 
   const antes = await getPieza(piezaId);
+  await antesDeCambiar(piezaId, `Antes del cambio de plano (${antes?.numeroPlano ?? "—"} → ${numeroPlano || "—"})`, !!antes?.numeroPlano && antes.numeroPlano !== numeroPlano);
   await actualizarNumeroPlanoPieza(piezaId, numeroPlano);
   await anotarCambio(piezaId, u.id, "Plano", antes?.numeroPlano, numeroPlano);
   // Con plano y revisión, las piezas de órdenes activas que sólo esperaban eso entran solas al plan.
@@ -117,6 +131,7 @@ export async function actualizarTipoPiezaAction(formData: FormData) {
   if (!piezaId || (tipo !== "fabricada" && tipo !== "comprada")) throw new Error("Datos inválidos.");
 
   const antes = await getPieza(piezaId);
+  await antesDeCambiar(piezaId, "Antes del cambio de tipo", antes?.tipo !== tipo);
   await actualizarTipoPieza(piezaId, tipo);
   const nombre = (t?: string | null) => (t === "comprada" ? "se compra" : t ? "se fabrica" : null);
   await anotarCambio(piezaId, u.id, "Tipo", nombre(antes?.tipo), nombre(tipo));
@@ -145,8 +160,10 @@ export async function actualizarDescripcionOperacionAction(formData: FormData) {
   const descripcion = String(formData.get("descripcion") ?? "").trim();
   if (!operacionId || !piezaId) throw new Error("Falta la operación.");
 
-  await actualizarDescripcionOperacion(operacionId, descripcion);
-  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: descripción del ${await describirOperacion(operacionId)}${descripcion ? ` → «${descripcion}»` : " borrada"}`, { avisarOrdenes: true });
+  const c = await antesDeCambiar(piezaId, "Antes del cambio de hoja de ruta");
+  const op = c.op(operacionId);
+  await actualizarDescripcionOperacion(op, descripcion);
+  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: descripción del ${await describirOperacion(op)}${descripcion ? ` → «${descripcion}»` : " borrada"}`, { avisarOrdenes: true });
   revalidatePath(`/maestros/pieza/${piezaId}`);
 }
 
@@ -158,17 +175,10 @@ export async function actualizarProcesoOperacionAction(formData: FormData) {
   if (!operacionId || !piezaId || !procesoId) throw new Error("Falta la operación o el proceso.");
 
   const antes = await describirOperacion(operacionId);
-  const centroAntes = await centroEfectivoDeOperacion(operacionId);
   await conErrorEnPieza(piezaId, async () => {
-    await actualizarProcesoOperacion(operacionId, procesoId);
-    // Comentarios 03/12: si con el proceso nuevo el paso cambia de centro, lo asignado que no empezó queda libre.
-    const liberadas = (await centroEfectivoDeOperacion(operacionId)) !== centroAntes ? await liberarTareasPorCambioDeCentro(operacionId) : 0;
-    await registrarCambioPieza(
-      piezaId,
-      u.id,
-      `Hoja de ruta: ${antes} → ${(await describirOperacion(operacionId)).replace(/^paso \d+ · /, "")}${liberadas ? ` (${liberadas === 1 ? "la tarea asignada quedó" : `${liberadas} tareas asignadas quedaron`} sin asignar en el centro nuevo)` : ""}`,
-      { avisarOrdenes: true },
-    );
+    const op = (await antesDeCambiar(piezaId, "Antes del cambio de hoja de ruta")).op(operacionId);
+    await actualizarProcesoOperacion(op, procesoId);
+    await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: ${antes} → ${(await describirOperacion(op)).replace(/^paso \d+ · /, "")}`, { avisarOrdenes: true });
   });
 }
 
@@ -179,16 +189,9 @@ export async function actualizarCentroOperacionAction(formData: FormData) {
   const centroTrabajoId = String(formData.get("centroTrabajoId") ?? "") || null;
   if (!operacionId || !piezaId) throw new Error("Falta la operación.");
 
-  const centroAntes = await centroEfectivoDeOperacion(operacionId);
-  await actualizarCentroOperacion(operacionId, centroTrabajoId);
-  // Comentarios 03/12: lo asignado que no empezó queda sin asignar, para que lo tome el centro nuevo.
-  const liberadas = (await centroEfectivoDeOperacion(operacionId)) !== centroAntes ? await liberarTareasPorCambioDeCentro(operacionId) : 0;
-  await registrarCambioPieza(
-    piezaId,
-    u.id,
-    `Hoja de ruta: centro del ${await describirOperacion(operacionId)} → ${(await nombreCentro(centroTrabajoId)) ?? "el del proceso"}${liberadas ? ` (${liberadas === 1 ? "la tarea asignada quedó" : `${liberadas} tareas asignadas quedaron`} sin asignar en el centro nuevo)` : ""}`,
-    { avisarOrdenes: true },
-  );
+  const op = (await antesDeCambiar(piezaId, "Antes del cambio de hoja de ruta")).op(operacionId);
+  await actualizarCentroOperacion(op, centroTrabajoId);
+  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: centro del ${await describirOperacion(op)} → ${(await nombreCentro(centroTrabajoId)) ?? "el del proceso"}`, { avisarOrdenes: true });
   revalidatePath(`/maestros/pieza/${piezaId}`);
 }
 
@@ -198,6 +201,8 @@ export async function agregarOperacionAction(formData: FormData) {
   const procesoId = String(formData.get("procesoId") ?? "");
   if (!piezaId || !procesoId) throw new Error("Elegí un proceso.");
 
+  // Agregar el primer paso es completar la hoja de ruta; agregar a una que ya tenía pasos es un cambio.
+  await antesDeCambiar(piezaId, "Antes del cambio de hoja de ruta", (await getRoutingPieza(piezaId)).length > 0);
   const nueva = await agregarOperacion({ piezaId, procesoId });
   await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: paso agregado (${await describirOperacion(nueva)})`, { avisarOrdenes: true });
   revalidatePath(`/maestros/pieza/${piezaId}`);
@@ -211,7 +216,8 @@ export async function eliminarOperacionAction(formData: FormData) {
 
   const antes = await describirOperacion(operacionId);
   await conErrorEnPieza(piezaId, async () => {
-    await eliminarOperacion(operacionId);
+    const op = (await antesDeCambiar(piezaId, "Antes del cambio de hoja de ruta")).op(operacionId);
+    await eliminarOperacion(op);
     await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: paso eliminado (${antes})`, { avisarOrdenes: true });
   });
 }
@@ -224,8 +230,9 @@ export async function moverOperacionAction(formData: FormData) {
   if (!operacionId || !piezaId || (direccion !== "arriba" && direccion !== "abajo")) throw new Error("Datos inválidos.");
 
   const antes = await describirOperacion(operacionId);
-  await moverOperacion(operacionId, direccion);
-  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: ${antes} movido ${direccion === "arriba" ? "antes" : "después"} (ahora ${(await describirOperacion(operacionId)).split(" · ")[0]})`, { avisarOrdenes: true });
+  const op = (await antesDeCambiar(piezaId, "Antes del cambio de hoja de ruta")).op(operacionId);
+  await moverOperacion(op, direccion);
+  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: ${antes} movido ${direccion === "arriba" ? "antes" : "después"} (ahora ${(await describirOperacion(op)).split(" · ")[0]})`, { avisarOrdenes: true });
   revalidatePath(`/maestros/pieza/${piezaId}`);
 }
 
@@ -370,6 +377,8 @@ export async function nuevaVersionPiezaAction(formData: FormData) {
   const actual = antes.revision ?? "";
   const nueva = siguienteRevision(actual, tipo);
   if (!nueva) redirect(`${volver}?error=${encodeURIComponent("La revisión ya está en la letra Z.")}`);
+  // Comentarios 04/12: la versión anterior queda guardada sola (con su hoja de ruta) y se puede consultar.
+  if (actual) await prepararCambio(piezaId, `Revisión ${actual}`, { siempre: true });
 
   await actualizarRevisionPieza(piezaId, nueva);
   const que = tipo === "letra" ? "cambio de letra: afecta a otras piezas del conjunto" : "cambio de número: no afecta a otras piezas del conjunto";
@@ -443,4 +452,34 @@ export async function marcarAvisoRutaVistoAction(formData: FormData) {
   const volver = String(formData.get("volver") ?? "/gestion");
   revalidatePath(volver);
   redirect(volver.startsWith("/") ? volver : "/gestion");
+}
+
+/** Comentarios 04/12: variante nueva del mismo código (V2, V3…), con su material. */
+export async function crearVarianteAction(formData: FormData) {
+  const u = await exigirEditorMaestros();
+  const piezaId = String(formData.get("piezaId") ?? "");
+  const material = String(formData.get("material") ?? "").trim() || null;
+  let id: string;
+  try {
+    id = await crearVariante(piezaId, material, u.id);
+  } catch (e) {
+    redirect(`/maestros/pieza/${piezaId}?error=${encodeURIComponent(e instanceof Error ? e.message : "No se pudo crear la variante.")}`);
+  }
+  revalidatePath("/maestros", "layout");
+  redirect(`/maestros/pieza/${encodeURIComponent(id)}?ok=${encodeURIComponent("Variante creada con la misma hoja de ruta y tiempos. Ajustá lo que cambia (material, pasos, tiempos).")}`);
+}
+
+/** Comentarios 04/12: producción decide si una orden en curso aplica el cambio de ingeniería o sigue como se lanzó. */
+export async function decidirCambioAction(formData: FormData) {
+  const u = await getUsuarioDePlanta();
+  const volver = String(formData.get("volver") ?? "/gestion");
+  const destino = volver.startsWith("/") ? volver : "/gestion";
+  let texto: string;
+  try {
+    texto = await decidirCambio(String(formData.get("id") ?? ""), formData.get("decision") === "aplicar" ? "aplicar" : "mantener", u.id);
+  } catch (e) {
+    redirect(`${destino}?error=${encodeURIComponent(e instanceof Error ? e.message : "No se pudo guardar la decisión.")}`);
+  }
+  revalidatePath("/", "layout");
+  redirect(`${destino}?ok=${encodeURIComponent(texto)}`);
 }

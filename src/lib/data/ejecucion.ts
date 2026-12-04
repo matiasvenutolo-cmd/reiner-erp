@@ -14,6 +14,7 @@
  * operación pausada está parada (la parada registra ese lapso) mientras el
  * operario trabaja en otra.
  */
+import { piezaVigente } from "./versiones";
 import { ingresarPiezaTerminada } from "./stock";
 import { getColaDe, tomarTareaSiEstaLibre } from "./gestion";
 import { eq, and, isNull, isNotNull, sql, desc, inArray } from "drizzle-orm";
@@ -236,7 +237,7 @@ async function usarMateriaPrima(otPiezaId: string, usuarioId: string): Promise<v
     for (const a of reservados) {
       await tx.delete(articuloStock).where(eq(articuloStock.id, a.id));
       await tx.insert(movimientoStock).values({
-        piezaId: op.piezaId,
+        piezaId: await piezaVigente(op.piezaId),
         tipo: "egreso",
         cantidad: Math.max(1, Math.round(a.cantidad)),
         otPiezaId,
