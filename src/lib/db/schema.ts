@@ -422,6 +422,8 @@ export const piezaConfiguracion = pgTable(
     cantidadNecesaria: integer("cantidad_necesaria").notNull().default(1),
     /** Comentarios 03/12: la pieza dejó de usarse en esta máquina; queda como versión anterior (para repuestos). */
     archivadaAt: timestamp("archivada_at"),
+    /** Comentarios 11/12: pieza opcional de esta máquina (leva modificada, carga abierta…): no entra en la orden salvo que se la elija. */
+    opcional: boolean("opcional").notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.piezaId, t.configuracionId] })],
 );

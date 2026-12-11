@@ -6,7 +6,8 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Aviso } from "@/components/ui/Aviso";
 import { ConfirmarBoton } from "@/components/ui/ConfirmarBoton";
 import { BotonEnviar } from "@/components/ui/BotonEnviar";
-import { Paso1, type DatosPaso1 } from "@/components/asistente/Paso1";
+import { Paso1, type DatosPaso1, type PiezaDeMaquina } from "@/components/asistente/Paso1";
+import { siguienteCodigoSuelta } from "@/lib/data/codigos";
 import { QueHaceFalta } from "@/components/asistente/QueHaceFalta";
 import { getBorrador, queHaceFaltaDeBorrador } from "@/lib/data/que-hace-falta";
 import { descartarBorradorAction, stockRevisadoAction, confirmarBorradorAction } from "@/app/actions/borrador";
@@ -115,6 +116,12 @@ export default async function GenerarOrdenPage({
           conjunto: conjunto.nombre,
           conjuntoCodigo: conjunto.codigo,
           conjuntoId: conjunto.id,
+          // Comentarios 11/12: para preguntar qué variante lleva y qué opcionales.
+          nombreBase: pieza.nombre,
+          variante: pieza.variante,
+          material: pieza.material,
+          opcional: piezaConfiguracion.opcional,
+          archivada: sql<boolean>`${piezaConfiguracion.archivadaAt} is not null`,
         })
         .from(piezaConfiguracion)
         .innerJoin(pieza, eq(pieza.id, piezaConfiguracion.piezaId))
@@ -138,8 +145,20 @@ export default async function GenerarOrdenPage({
       (alternativos[clave.split("|")[0]] ??= []).push(grupo.map((x) => `${x.codigo} ${x.nombre}`).join(" o "));
     }
     const nombreCfg = new Map(configs.map((c) => [c.id, c.nombre]));
-    const piezasPorConfig: Record<string, { id: string; codigo: string; nombre: string; conjunto: string; conjuntoId: string }[]> = {};
-    for (const r of piezaCfg) (piezasPorConfig[r.cfg] ??= []).push({ id: r.id, codigo: r.codigo, nombre: r.nombre, conjunto: `${r.conjuntoCodigo} ${r.conjunto}`, conjuntoId: r.conjuntoId });
+    const piezasPorConfig: Record<string, PiezaDeMaquina[]> = {};
+    for (const r of piezaCfg)
+      (piezasPorConfig[r.cfg] ??= []).push({
+        id: r.id,
+        codigo: r.codigo,
+        nombre: r.nombre,
+        conjunto: `${r.conjuntoCodigo} ${r.conjunto}`,
+        conjuntoId: r.conjuntoId,
+        nombreBase: r.nombreBase,
+        variante: r.variante,
+        material: r.material,
+        opcional: r.opcional,
+        archivada: r.archivada,
+      });
     // Prefill desde "Fabricar para stock" (ficha de stock) o la alerta de mínimo.
     const inicial: DatosPaso1 = borrador
       ? {
@@ -256,7 +275,9 @@ export default async function GenerarOrdenPage({
   const hoy = cuando.hoy;
   const esMaquina = borrador!.tipo === "maquina";
   const variasMaquinas = esMaquina && borrador!.cantidad > 1;
-  const sugerida = borrador!.numeroSerie ?? (esMaquina ? "" : `${(pz?.codigo ?? conj?.codigo ?? "").trim()}-${hoy.slice(8, 10)}${hoy.slice(5, 7)}`);
+  // Comentarios 11/12: las sueltas se numeran solas; la referencia es una descripción opcional.
+  const sugerida = borrador!.numeroSerie ?? "";
+  const proximoCodigo = esMaquina ? null : await siguienteCodigoSuelta();
   const demoras = cuando.demoras;
   const lineas = [
     previa.reservadas > 0 && `Se reservan ${plural(previa.reservadas, "pieza")} del stock para esta orden.`,
@@ -295,9 +316,11 @@ export default async function GenerarOrdenPage({
             </select>
           </label>
           <label className="block">
-            <span className="etiqueta">{esMaquina ? "Número de serie" : "Referencia de la orden"}</span>
-            <input name="referencia" defaultValue={sugerida} required className="input" />
-            <span className="block text-xs text-foreground-muted mt-1">{esMaquina ? "Queda como código de la orden: OTM + número de serie." : "Queda como código de la orden: OTS + referencia."}</span>
+            <span className="etiqueta">{esMaquina ? "Número de serie" : "Referencia (opcional)"}</span>
+            <input name="referencia" defaultValue={sugerida} required={esMaquina} placeholder={esMaquina ? "" : "ej. Repuesto Cliente X"} className="input" />
+            <span className="block text-xs text-foreground-muted mt-1">
+              {esMaquina ? "Queda como código de la orden: OTM + número de serie." : <>El código se asigna solo: esta orden va a ser la <b>{proximoCodigo}</b>.</>}
+            </span>
           </label>
         </div>
         <div className="rounded-lg border border-border bg-surface-muted px-4 py-3 text-sm space-y-1">

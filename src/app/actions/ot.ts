@@ -101,8 +101,8 @@ export async function crearOrdenSueltaAction(formData: FormData) {
   const fechaEntrega = String(formData.get("fechaEntrega") ?? "").trim();
   const prioridad = String(formData.get("prioridad") ?? "") === "alta" ? "alta" : "normal";
   const motivoStock = String(formData.get("motivoStock") ?? "").trim();
-  if (!configuracionId || !referencia || (destino === "repuesto" && !clienteId) || !emitidoPor) {
-    volverANuevaCon(destino === "stock" ? "Faltan datos obligatorios: máquina, referencia y emitido por." : "Faltan datos obligatorios: máquina, referencia, cliente y emitido por.");
+  if (!configuracionId || (destino === "repuesto" && !clienteId) || !emitidoPor) {
+    volverANuevaCon(destino === "stock" ? "Faltan datos obligatorios: máquina y emitido por." : "Faltan datos obligatorios: máquina, cliente y emitido por.");
   }
   if (destino === "stock" && !motivoStock) volverANuevaCon("Una orden para stock pide un motivo.");
 

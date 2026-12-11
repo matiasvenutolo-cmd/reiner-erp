@@ -26,6 +26,8 @@ import {
   archivarPiezaEnConfiguracion,
   getRoutingPieza,
   crearVariante,
+  marcarOpcional,
+  quitarConjuntoDeConfiguracion,
   nombreCentro,
   marcarAvisoRutaVisto,
   crearConjunto,
@@ -345,7 +347,7 @@ export async function quitarPiezaDeConfiguracionAction(formData: FormData) {
     error = e instanceof Error ? e.message : "No se pudo quitar.";
   }
   revalidatePath("/maestros", "layout");
-  redirect(error ? `${volver}?error=${encodeURIComponent(error)}` : `${volver}?ok=${encodeURIComponent("Pieza quitada de esta máquina. La pieza no se borra: queda con su historia.")}`);
+  redirect(error ? `${volver}?error=${encodeURIComponent(error)}` : `${volver}?ok=${encodeURIComponent("Pieza quitada de esta máquina. No se borra: queda con su historial y se puede volver a agregar. Las órdenes ya lanzadas no cambian.")}`);
 }
 
 /** Comentarios 03/12: archivar como versión anterior (reemplaza a "Quitar") y volverla a hacer vigente. */
@@ -482,4 +484,25 @@ export async function decidirCambioAction(formData: FormData) {
   }
   revalidatePath("/", "layout");
   redirect(`${destino}?ok=${encodeURIComponent(texto)}`);
+}
+
+/** Comentarios 11/12: marcar o desmarcar una pieza como opcional en una máquina. */
+export async function marcarOpcionalAction(formData: FormData) {
+  const u = await exigirEditorMaestros();
+  const piezaId = String(formData.get("piezaId") ?? "");
+  const configuracionId = String(formData.get("configuracionId") ?? "");
+  const conjuntoId = String(formData.get("conjuntoId") ?? "");
+  await marcarOpcional(piezaId, configuracionId, formData.get("opcional") === "1", u.id);
+  revalidatePath("/maestros", "layout");
+  redirect(`/maestros/${configuracionId}/${conjuntoId}`);
+}
+
+/** Comentarios 11/12: quitar un conjunto entero de una máquina. */
+export async function quitarConjuntoAction(formData: FormData) {
+  const u = await exigirEditorMaestros();
+  const configuracionId = String(formData.get("configuracionId") ?? "");
+  const conjuntoId = String(formData.get("conjuntoId") ?? "");
+  const n = await quitarConjuntoDeConfiguracion(configuracionId, conjuntoId, u.id);
+  revalidatePath("/", "layout");
+  redirect(`/maestros/${configuracionId}?ok=${encodeURIComponent(`Conjunto quitado de esta máquina (${n} pieza${n === 1 ? "" : "s"}). Las piezas no se borran y las órdenes ya lanzadas no cambian.`)}`);
 }

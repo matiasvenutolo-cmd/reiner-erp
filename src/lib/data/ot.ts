@@ -7,6 +7,7 @@
  * pieza cuando esa propuesta es mayor a cero — igual que la macro real,
  * que exige `Cant a Fab > 0`. La cantidad queda siempre editable.
  */
+import { siguienteCodigoSuelta } from "./codigos";
 import { ordenNoArchivada } from "./archivo";
 import { controlaMateriaPrima, pasosQueBloquean } from "./materia-prima";
 import { eq, inArray, and, desc, asc, isNull, isNotNull, ne, or } from "drizzle-orm";
@@ -231,7 +232,8 @@ export async function generarOtMaquina(input: NuevaOtMaquinaInput): Promise<stri
   const [conjuntosDelModelo, todosLosConjuntos, piezasConfig] = await Promise.all([
     getConjuntos(configuracion.modeloId),
     getConjuntos(),
-    getPiezasPorConfiguracion(configuracion.id),
+    // Comentarios 11/12: las opcionales no entran salvo que se elijan (eso se hace en el asistente de Nueva orden).
+    getPiezasPorConfiguracion(configuracion.id).then((ps) => ps.filter((p) => !p.opcional)),
   ]);
   // Además de los conjuntos vinculados al modelo, todo conjunto que tenga
   // piezas en la lista de esta configuración: la migración del Excel dejó
@@ -333,9 +335,8 @@ export async function generarOrdenSuelta(input: NuevaOrdenSueltaInput): Promise<
   const configuracionData = await getConfiguracion(input.configuracionId);
   if (!configuracionData) throw new Error("Configuración inválida");
 
-  const codigoOrden = `OTS${input.referencia}`;
-  const [existente] = await db.select({ id: otMaquina.id }).from(otMaquina).where(eq(otMaquina.codigo, codigoOrden));
-  if (existente) throw new Error(`Ya existe una orden suelta con la referencia "${input.referencia}" (${codigoOrden})`);
+  // Comentarios 11/12: numeración automática (OTS0001…); la referencia queda como descripción.
+  const codigoOrden = await siguienteCodigoSuelta();
 
   const conjuntoId = input.tipo === "conjunto" ? input.conjuntoId : undefined;
   // Comentarios 03/12: una pieza suelta puede ser una versión anterior (repuesto); un conjunto, sólo lo vigente.
@@ -350,7 +351,7 @@ export async function generarOrdenSuelta(input: NuevaOrdenSueltaInput): Promise<
       codigo: codigoOrden,
       tipo: "suelta",
       alcance: input.tipo,
-      numeroSerie: input.referencia,
+      numeroSerie: input.referencia || codigoOrden,
       configuracionId: configuracionData.id,
       clienteId: input.clienteId,
       ordenCompra: input.ordenCompra,
@@ -384,7 +385,7 @@ export async function generarOrdenSuelta(input: NuevaOrdenSueltaInput): Promise<
       estado: "pendiente",
     });
   } else {
-    const piezasDelConjunto = piezasConfig.filter((p) => p.conjuntoId === conjuntoIdFinal);
+    const piezasDelConjunto = piezasConfig.filter((p) => p.conjuntoId === conjuntoIdFinal && !p.opcional);
     const piezasAInsertar: (typeof otPieza.$inferInsert)[] = [];
     let seq = 0;
     const cobertura = input.paraStock
@@ -436,7 +437,7 @@ export async function completarOtConjunto(otConjuntoId: string): Promise<number>
   const [maquina] = await db.select().from(otMaquina).where(eq(otMaquina.id, otc.otMaquinaId));
   if (!maquina) throw new Error("OT de máquina inexistente.");
 
-  const piezasConfig = maquina.configuracionId ? (await getPiezasPorConfiguracion(maquina.configuracionId)).filter((p) => p.conjuntoId === otc.conjuntoId) : [];
+  const piezasConfig = maquina.configuracionId ? (await getPiezasPorConfiguracion(maquina.configuracionId)).filter((p) => p.conjuntoId === otc.conjuntoId && !p.opcional) : [];
   const piezasAInsertar: (typeof otPieza.$inferInsert)[] = [];
   let seq = 0;
   const cobertura = await reservarStockLibre({

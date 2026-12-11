@@ -5,7 +5,8 @@ import { getConfiguracion, getResumenConjuntosDeConfiguracion, getConjuntosSinPi
 import { getUsuarioActual } from "@/lib/session";
 import { puedeEditarMaestros } from "@/lib/permisos";
 import { Aviso } from "@/components/ui/Aviso";
-import { crearConjuntoAction, renombrarMaquinaAction } from "@/app/actions/maestros";
+import { crearConjuntoAction, renombrarMaquinaAction, quitarConjuntoAction } from "@/app/actions/maestros";
+import { ConfirmarBoton } from "@/components/ui/ConfirmarBoton";
 
 export default async function ConfiguracionPage({
   params,
@@ -72,12 +73,23 @@ export default async function ConfiguracionPage({
                   {aComprar > 0 ? aComprar : "—"}
                 </td>
                 <td className="px-4 py-2.5 text-right">
-                  <Link
-                    href={`/maestros/${configuracionId}/${conjunto.id}`}
-                    className="text-accent hover:underline text-sm font-medium"
-                  >
-                    Ver piezas →
-                  </Link>
+                  <div className="inline-flex items-center gap-4">
+                    {editable && (
+                      <form action={quitarConjuntoAction}>
+                        <input type="hidden" name="configuracionId" value={configuracionId} />
+                        <input type="hidden" name="conjuntoId" value={conjunto.id} />
+                        <ConfirmarBoton
+                          mensaje={`¿Quitar el conjunto ${conjunto.nombre} de esta máquina? Sus piezas dejan de ir en ella (no se borran) y las órdenes ya lanzadas no cambian. Se puede volver a armar.`}
+                          className="text-xs text-rojo-fg hover:underline"
+                        >
+                          Quitar
+                        </ConfirmarBoton>
+                      </form>
+                    )}
+                    <Link href={`/maestros/${configuracionId}/${conjunto.id}`} className="text-accent hover:underline text-sm font-medium">
+                      Ver piezas →
+                    </Link>
+                  </div>
                 </td>
               </tr>
             ))}

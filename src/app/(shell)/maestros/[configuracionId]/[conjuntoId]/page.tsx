@@ -7,7 +7,15 @@ import { getUsuarioActual } from "@/lib/session";
 import { puedeEditarMaestros } from "@/lib/permisos";
 import { Aviso } from "@/components/ui/Aviso";
 import { codigoConVariante } from "@/lib/variante";
-import { crearPiezaEnConjuntoAction, actualizarCantidadEnConfiguracionAction, archivarPiezaEnConfiguracionAction, renombrarConjuntoAction } from "@/app/actions/maestros";
+import {
+  crearPiezaEnConjuntoAction,
+  actualizarCantidadEnConfiguracionAction,
+  archivarPiezaEnConfiguracionAction,
+  renombrarConjuntoAction,
+  marcarOpcionalAction,
+  quitarPiezaDeConfiguracionAction,
+} from "@/app/actions/maestros";
+import { ConfirmarBoton } from "@/components/ui/ConfirmarBoton";
 
 /** Piezas de un conjunto, dentro de UNA máquina puntual (Release 3,
  * devolución del cliente): antes se mezclaban piezas de RD y PS en la misma
@@ -153,7 +161,7 @@ export default async function ConjuntoDeMaquinaPage({
 }
 
 type Fila = {
-  pieza: { id: string; codigo: string; nombre: string; tipo: "fabricada" | "comprada"; cantidadNecesaria: number; variante: string | null; material: string | null };
+  pieza: { id: string; codigo: string; nombre: string; tipo: "fabricada" | "comprada"; cantidadNecesaria: number; variante: string | null; material: string | null; opcional: boolean };
   routing: { id: string }[];
 };
 
@@ -173,6 +181,7 @@ function TablaPiezas({ titulo, filas, editable, configuracionId, conjuntoId }: {
                 <th className="text-left px-4 py-2 font-medium" colSpan={2}>Pieza</th>
                 <th className="text-right px-4 py-2 font-medium">Cant. necesaria</th>
                 <th className="text-right px-4 py-2 font-medium">Operaciones</th>
+                {editable && <th className="px-4 py-2" />}
               </tr>
             </thead>
             <tbody>
@@ -182,6 +191,7 @@ function TablaPiezas({ titulo, filas, editable, configuracionId, conjuntoId }: {
                     <Link href={`/maestros/pieza/${encodeURIComponent(pieza.id)}`} className="font-medium hover:text-accent hover:underline">
                       {capitalizar(pieza.nombre)}
                     </Link>
+                    {pieza.opcional && <span className="badge-estado bg-naranja-bg text-naranja-fg ml-2">Opcional</span>}
                     <div className="font-mono text-[13px] text-foreground-muted">
                       {codigoConVariante(pieza.codigo, pieza.variante)}
                       {pieza.variante && pieza.material ? <span className="font-sans"> · {pieza.material}</span> : null}
@@ -203,6 +213,33 @@ function TablaPiezas({ titulo, filas, editable, configuracionId, conjuntoId }: {
                   <td className="px-4 py-2.5 text-right tabular-nums text-foreground-muted">
                     {routing.length || <span className="text-rojo-fg">sin datos</span>}
                   </td>
+                  {/* Comentarios 11/12: opcional (no entra en la orden salvo que se la elija) y quitar de la máquina. */}
+                  {editable && (
+                    <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-3">
+                        <form action={marcarOpcionalAction}>
+                          <input type="hidden" name="piezaId" value={pieza.id} />
+                          <input type="hidden" name="configuracionId" value={configuracionId} />
+                          <input type="hidden" name="conjuntoId" value={conjuntoId} />
+                          <input type="hidden" name="opcional" value={pieza.opcional ? "0" : "1"} />
+                          <button className="text-xs text-accent hover:underline" title="Una pieza opcional no entra en la orden salvo que se la elija al pedirla">
+                            {pieza.opcional ? "Hacer fija" : "Hacer opcional"}
+                          </button>
+                        </form>
+                        <form action={quitarPiezaDeConfiguracionAction}>
+                          <input type="hidden" name="piezaId" value={pieza.id} />
+                          <input type="hidden" name="configuracionId" value={configuracionId} />
+                          <input type="hidden" name="conjuntoId" value={conjuntoId} />
+                          <ConfirmarBoton
+                            mensaje={`¿Quitar ${pieza.nombre} de esta máquina? La pieza no se borra: queda con su historial y se puede volver a agregar. Las órdenes ya lanzadas no cambian.`}
+                            className="text-xs text-rojo-fg hover:underline"
+                          >
+                            Quitar
+                          </ConfirmarBoton>
+                        </form>
+                      </div>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

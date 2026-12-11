@@ -1,9 +1,9 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { ordenBorrador, pieza } from "@/lib/db/schema";
+import { ordenBorrador, pieza, piezaConfiguracion } from "@/lib/db/schema";
 import { getUsuarioDePlanta } from "@/lib/session";
 // Los borradores no tocan el plan: sólo hace falta refrescar las pantallas, sin recalcularlo.
 import { revalidatePath } from "next/cache";
@@ -25,6 +25,30 @@ function volverConError(id: string | null, paso: number, mensaje: string): never
 }
 
 /** Paso 1 — Qué hay que hacer. Crea el borrador o lo actualiza, y lleva al paso 2. */
+/**
+ * Comentarios 11/12 — lo que el pedido no lleva: lo destildado de los conjuntos alternativos, las variantes no
+ * elegidas (de cada código con V1, V2… se elige una) y los opcionales que no se tildaron.
+ */
+async function excluidasDelPedido(fd: FormData, id: string | null, tipo: string, configuracionId: string | null, conjuntoId: string | null): Promise<string[]> {
+  const fuera = tipo === "maquina" ? fd.getAll("quitar").map(String) : [];
+  if ((tipo !== "maquina" && tipo !== "conjunto") || !configuracionId) return fuera;
+  const items = await db
+    .select({ id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre, variante: pieza.variante, conjuntoId: pieza.conjuntoId, opcional: piezaConfiguracion.opcional })
+    .from(piezaConfiguracion)
+    .innerJoin(pieza, eq(pieza.id, piezaConfiguracion.piezaId))
+    .where(and(eq(piezaConfiguracion.configuracionId, configuracionId), isNull(piezaConfiguracion.archivadaAt), tipo === "conjunto" && conjuntoId ? eq(pieza.conjuntoId, conjuntoId) : undefined));
+  const grupos = [...Map.groupBy(items.filter((p) => p.variante), (p) => `${p.conjuntoId}__${p.codigo}`)].filter(([, ps]) => ps.length > 1);
+  for (const [clave, ps] of grupos) {
+    const elegida = t(fd, `variante__${clave}`);
+    if (!ps.some((p) => p.id === elegida)) volverConError(id, 1, `Elegí qué variante lleva: ${ps[0].nombre} (${ps[0].codigo}).`);
+    fuera.push(...ps.filter((p) => p.id !== elegida).map((p) => p.id));
+  }
+  const enGrupo = new Set(grupos.flatMap(([, ps]) => ps.map((p) => p.id)));
+  const elegidos = new Set(fd.getAll("opcional").map(String));
+  fuera.push(...items.filter((p) => p.opcional && !enGrupo.has(p.id) && !elegidos.has(p.id)).map((p) => p.id));
+  return [...new Set(fuera)];
+}
+
 export async function guardarPaso1Action(fd: FormData) {
   const u = await getUsuarioDePlanta();
   const id = t(fd, "id") || null;
@@ -64,7 +88,7 @@ export async function guardarPaso1Action(fd: FormData) {
     numeroSerie: t(fd, "numeroSerie") || null,
     ordenCompra: t(fd, "ordenCompra") || null,
     motivoStock: destino === "stock" ? t(fd, "motivoStock") || "Reposición por mínimo" : null,
-    excluidas: tipo === "maquina" ? fd.getAll("quitar").map(String) : [],
+    excluidas: await excluidasDelPedido(fd, id, tipo, configuracionId, conjuntoId),
     usuarioId: u.id,
     updatedAt: new Date(),
   };

@@ -43,6 +43,20 @@ function Campo({ label, ayuda, children }: { label: string; ayuda?: React.ReactN
  * Paso 1 — Qué hay que hacer (simplificación §1). Sin plazo de entrega: la
  * fecha se define en el paso 3. La fecha que pide el cliente es una referencia.
  */
+/** Una pieza de una máquina, para el paso 1 (comentarios 11/12: variantes y opcionales). */
+export type PiezaDeMaquina = {
+  id: string;
+  codigo: string;
+  nombre: string;
+  conjunto: string;
+  conjuntoId: string;
+  nombreBase: string;
+  variante: string | null;
+  material: string | null;
+  opcional: boolean;
+  archivada: boolean;
+};
+
 export function Paso1({
   inicial,
   configuraciones,
@@ -56,7 +70,7 @@ export function Paso1({
   configuraciones: Opcion[];
   conjuntos: { valor: string; etiqueta: string }[];
   piezas: Opcion[];
-  piezasPorConfig: Record<string, { id: string; codigo: string; nombre: string; conjunto: string; conjuntoId: string }[]>;
+  piezasPorConfig: Record<string, PiezaDeMaquina[]>;
   clientes: { id: string; nombre: string }[];
   /** Configuraciones con conjuntos alternativos (mismo lugar en el montaje): sólo ahí se eligen variantes. */
   alternativos: Record<string, string[]>;
@@ -87,11 +101,21 @@ export function Paso1({
     () => (tipo === "maquina" && configuracionId && alternativos[configuracionId]?.length ? (piezasPorConfig[configuracionId] ?? []) : []),
     [tipo, configuracionId, piezasPorConfig, alternativos],
   );
+  // Comentarios 11/12 — qué lleva el pedido: la variante de cada código con V1/V2… y los opcionales de la máquina.
+  const lleva = useMemo(() => {
+    const [cfgConj, conjDeConj] = conjunto.split("|");
+    const cfg = tipo === "maquina" ? configuracionId : tipo === "conjunto" ? cfgConj : "";
+    const items = cfg ? (piezasPorConfig[cfg] ?? []).filter((p) => !p.archivada && (tipo !== "conjunto" || p.conjuntoId === conjDeConj)) : [];
+    const grupos = [...Map.groupBy(items.filter((p) => p.variante), (p) => `${p.conjuntoId}__${p.codigo}`)].filter(([, ps]) => ps.length > 1);
+    const enGrupo = new Set(grupos.flatMap(([, ps]) => ps.map((p) => p.id)));
+    return { cfg, grupos, opcionales: items.filter((p) => p.opcional && !enGrupo.has(p.id)), ids: new Set([...enGrupo, ...items.filter((p) => p.opcional).map((p) => p.id)]) };
+  }, [tipo, configuracionId, conjunto, piezasPorConfig]);
+  const editando = !!inicial.id;
   const porConjunto = useMemo(() => {
     const m = new Map<string, typeof variantes>();
-    for (const v of variantes) m.set(v.conjunto, [...(m.get(v.conjunto) ?? []), v]);
+    for (const v of variantes.filter((x) => !lleva.ids.has(x.id))) m.set(v.conjunto, [...(m.get(v.conjunto) ?? []), v]);
     return [...m];
-  }, [variantes]);
+  }, [variantes, lleva]);
 
   return (
     <form action={guardarPaso1Action} className="tarjeta p-5 space-y-5 max-w-3xl">
@@ -368,6 +392,52 @@ export function Paso1({
             <input key={idq} type="hidden" name="quitar" value={idq} />
           ))}
         </details>
+      )}
+
+      {(lleva.grupos.length > 0 || lleva.opcionales.length > 0) && (
+        <div key={lleva.cfg} className="rounded-lg border border-accent px-3 py-3 space-y-3">
+          <div>
+            <div className="text-sm font-semibold">¿Qué lleva este pedido?</div>
+            <p className="text-xs text-foreground-muted">Elegí la variante de las piezas que tienen más de una y tildá los opcionales que lleva. Lo que no se elige no entra en la orden.</p>
+          </div>
+          {lleva.grupos.map(([clave, ps]) => (
+            <fieldset key={clave} className="text-sm">
+              <legend className="font-medium">
+                {ps[0].nombreBase} <span className="font-mono text-[11px] text-foreground-muted">{ps[0].codigo}</span>{" "}
+                <span className="text-xs text-foreground-muted">· {ps[0].conjunto}</span>
+              </legend>
+              <div className="flex flex-wrap gap-x-5 gap-y-1 mt-1">
+                {[...ps]
+                  .sort((a, b) => (a.variante ?? "").localeCompare(b.variante ?? ""))
+                  .map((p) => (
+                    <label key={p.id} className="flex items-center gap-2">
+                      <input type="radio" name={`variante__${clave}`} value={p.id} required defaultChecked={editando && !inicial.excluidas.includes(p.id)} />
+                      <span>
+                        <b>{p.variante}</b>
+                        {p.material ? ` · ${p.material}` : ""}
+                      </span>
+                    </label>
+                  ))}
+              </div>
+            </fieldset>
+          ))}
+          {lleva.opcionales.length > 0 && (
+            <div className="text-sm">
+              <div className="font-medium">Opcionales: tildá los que lleva</div>
+              <div className="grid sm:grid-cols-2 gap-x-6 gap-y-1 mt-1">
+                {lleva.opcionales.map((p) => (
+                  <label key={p.id} className="flex items-center gap-2">
+                    <input type="checkbox" name="opcional" value={p.id} defaultChecked={editando && !inicial.excluidas.includes(p.id)} />
+                    <span>
+                      {p.nombre} <span className="font-mono text-[11px] text-foreground-muted">{p.codigo}</span>{" "}
+                      <span className="text-xs text-foreground-muted">· {p.conjunto}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
       <div className="flex justify-end">

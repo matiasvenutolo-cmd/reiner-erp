@@ -184,8 +184,8 @@ export function OrdenSueltaForm({
         </>
       )}
 
-      <Field label="Referencia (identifica esta orden — ej. «Repuesto Cliente X»)">
-        <input name="referencia" required placeholder="ej. Repuesto cabezal" className="input" />
+      <Field label="Referencia (opcional — el código se asigna solo: OTS0001, OTS0002…)">
+        <input name="referencia" placeholder="ej. Repuesto cabezal" className="input" />
       </Field>
 
       {destino === "repuesto" ? (

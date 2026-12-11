@@ -19,6 +19,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { otMaquina, otConjunto, otPieza, ordenBorrador, piezaConfiguracion, pieza, proyectoEvento, necesidadCompraOrden, operacion, proceso, registroOperacion } from "@/lib/db/schema";
 import { getConfiguracion, getConjuntos } from "./maestros";
+import { siguienteCodigoSuelta } from "./codigos";
 import { reservarStockLibre } from "./stock";
 import { entrarAlPlanSolas, getModoEntrada } from "./entrada-plan";
 import { getBorrador, queHaceFaltaDeBorrador } from "./que-hace-falta";
@@ -56,7 +57,7 @@ export async function confirmarBorrador(
   if (!datos.fechaEntrega) throw new Error("Falta la fecha de entrega comprometida.");
   if (datos.fechaEntrega < hoyISO()) throw new Error("La fecha comprometida no puede ser anterior a hoy.");
   const referencia = datos.referencia.trim();
-  if (!referencia) throw new Error(b.tipo === "maquina" ? "Falta el número de serie de la máquina." : "Falta la referencia de la orden.");
+  if (!referencia && b.tipo === "maquina") throw new Error("Falta el número de serie de la máquina.");
   if (b.tipo === "maquina" && b.cantidad > 1) throw new Error("Cada máquina es una orden con su número de serie: volvé al paso 1 y dejá cantidad 1.");
 
   // Lo que se muestra en el paso 2 es lo que se hace: mismo cálculo, con el stock de este momento.
@@ -67,9 +68,10 @@ export async function confirmarBorrador(
   if (configuracionId && !cfg) throw new Error("Configuración inválida.");
 
   const esMaquina = b.tipo === "maquina";
-  const codigo = `${esMaquina ? "OTM" : "OTS"}${referencia}`;
+  // Comentarios 11/12: la de máquina es OTM + número de serie; las sueltas se numeran solas (OTS0001…).
+  const codigo = esMaquina ? `OTM${referencia}` : await siguienteCodigoSuelta();
   const [existente] = await db.select({ id: otMaquina.id }).from(otMaquina).where(eq(otMaquina.codigo, codigo));
-  if (existente) throw new Error(esMaquina ? `Ya existe una orden con el número de serie ${referencia} (${codigo}).` : `Ya existe una orden con la referencia "${referencia}" (${codigo}).`);
+  if (existente) throw new Error(esMaquina ? `Ya existe una orden con el número de serie ${referencia} (${codigo}).` : `Se tomó el número ${codigo} recién: volvé a confirmar.`);
 
   const [orden] = await db
     .insert(otMaquina)
@@ -77,7 +79,8 @@ export async function confirmarBorrador(
       codigo,
       tipo: esMaquina ? "maquina" : "suelta",
       alcance: esMaquina ? null : (b.tipo as "conjunto" | "pieza"),
-      numeroSerie: referencia,
+      // En una suelta, la referencia es una descripción opcional (si no hay, queda el código).
+      numeroSerie: referencia || codigo,
       configuracionId,
       clienteId: b.destino === "stock" ? null : b.clienteId,
       ordenCompra: b.ordenCompra,

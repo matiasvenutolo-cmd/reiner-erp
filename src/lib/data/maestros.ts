@@ -27,6 +27,7 @@ import {
   otConjunto,
   otMaquina,
   avisoRuta,
+  montajeConjunto,
   colaTarea,
   centroTrabajo,
   registroOperacion,
@@ -98,13 +99,13 @@ export async function getProceso(id: string): Promise<Proceso | undefined> {
 export async function getPiezasPorConfiguracion(
   configuracionId: string,
   opciones: { incluirArchivadas?: boolean } = {},
-): Promise<(Pieza & { cantidadNecesaria: number; archivadaAt: Date | null })[]> {
+): Promise<(Pieza & { cantidadNecesaria: number; archivadaAt: Date | null; opcional: boolean })[]> {
   const rows = await db
-    .select({ pieza, cantidadNecesaria: piezaConfiguracion.cantidadNecesaria, archivadaAt: piezaConfiguracion.archivadaAt })
+    .select({ pieza, cantidadNecesaria: piezaConfiguracion.cantidadNecesaria, archivadaAt: piezaConfiguracion.archivadaAt, opcional: piezaConfiguracion.opcional })
     .from(piezaConfiguracion)
     .innerJoin(pieza, eq(pieza.id, piezaConfiguracion.piezaId))
     .where(opciones.incluirArchivadas ? eq(piezaConfiguracion.configuracionId, configuracionId) : and(eq(piezaConfiguracion.configuracionId, configuracionId), isNull(piezaConfiguracion.archivadaAt)));
-  return rows.map((r) => ({ ...r.pieza, cantidadNecesaria: r.cantidadNecesaria, archivadaAt: r.archivadaAt }));
+  return rows.map((r) => ({ ...r.pieza, cantidadNecesaria: r.cantidadNecesaria, archivadaAt: r.archivadaAt, opcional: r.opcional }));
 }
 
 export async function getPiezasPorConjunto(conjuntoId: string, modeloId?: string): Promise<Pieza[]> {
@@ -450,7 +451,7 @@ export async function getResumenConjuntosDeConfiguracion(configuracionId: string
 export async function getPiezasPorConfiguracionYConjunto(
   configuracionId: string,
   conjuntoId: string,
-): Promise<(Pieza & { cantidadNecesaria: number })[]> {
+): Promise<(Pieza & { cantidadNecesaria: number; opcional: boolean })[]> {
   const piezas = await getPiezasPorConfiguracion(configuracionId);
   return piezas.filter((p) => p.conjuntoId === conjuntoId);
 }
@@ -550,10 +551,11 @@ export async function actualizarCantidadEnConfiguracion(piezaId: string, configu
  * Saca la pieza de una máquina (no la borra: queda con su historia, sus órdenes y su stock). No se puede si está en
  * una orden de esa máquina que no está cerrada.
  */
+/**
+ * Comentarios 11/12 — quitar una pieza de una máquina. La pieza no se borra (queda con su historial y sus
+ * versiones) y las órdenes ya lanzadas no cambian: cada orden tiene sus propias piezas.
+ */
 export async function quitarPiezaDeConfiguracion(piezaId: string, configuracionId: string, usuarioId: string): Promise<void> {
-  const enCurso = await getOrdenesEnCursoDePieza(piezaId);
-  const deEstaMaquina = enCurso.filter((o) => o.configuracionId === configuracionId);
-  if (deEstaMaquina.length) throw new Error(`No se puede sacar: está en ${deEstaMaquina.map((o) => o.codigo).join(", ")}, que no está cerrada.`);
   await db.delete(piezaConfiguracion).where(and(eq(piezaConfiguracion.piezaId, piezaId), eq(piezaConfiguracion.configuracionId, configuracionId)));
   await registrarCambioPieza(piezaId, usuarioId, `Quitada de la máquina ${await nombreMaquina(configuracionId)}`);
 }
@@ -848,4 +850,35 @@ export async function getVariantes(codigo: string) {
     .from(pieza)
     .where(and(eq(pieza.codigo, codigo), isNull(pieza.versionDe)))
     .orderBy(asc(pieza.variante));
+}
+
+// ── Comentarios 11/12: piezas opcionales y quitar conjuntos de una máquina ──────
+
+/** Una pieza opcional de la máquina no entra en la orden salvo que se la elija al pedirla. */
+export async function marcarOpcional(piezaId: string, configuracionId: string, opcional: boolean, usuarioId: string): Promise<void> {
+  await db
+    .update(piezaConfiguracion)
+    .set({ opcional })
+    .where(and(eq(piezaConfiguracion.piezaId, piezaId), eq(piezaConfiguracion.configuracionId, configuracionId)));
+  await registrarCambioPieza(piezaId, usuarioId, `${opcional ? "Pasa a ser opcional" : "Deja de ser opcional"} en la máquina ${await nombreMaquina(configuracionId)}`);
+}
+
+/**
+ * Quita un conjunto de una máquina: sus piezas dejan de ir en ella (no se borran) y sale del orden de montaje.
+ * El conjunto sigue existiendo y se puede volver a armar. Las órdenes ya lanzadas no cambian.
+ */
+export async function quitarConjuntoDeConfiguracion(configuracionId: string, conjuntoId: string, usuarioId: string): Promise<number> {
+  const filas = await db
+    .select({ piezaId: piezaConfiguracion.piezaId })
+    .from(piezaConfiguracion)
+    .innerJoin(pieza, eq(pieza.id, piezaConfiguracion.piezaId))
+    .where(and(eq(piezaConfiguracion.configuracionId, configuracionId), eq(pieza.conjuntoId, conjuntoId)));
+  const ids = filas.map((f) => f.piezaId);
+  await db.transaction(async (tx) => {
+    if (ids.length) await tx.delete(piezaConfiguracion).where(and(eq(piezaConfiguracion.configuracionId, configuracionId), inArray(piezaConfiguracion.piezaId, ids)));
+    await tx.delete(montajeConjunto).where(and(eq(montajeConjunto.configuracionId, configuracionId), eq(montajeConjunto.conjuntoId, conjuntoId)));
+  });
+  const maquina = await nombreMaquina(configuracionId);
+  for (const id of ids) await registrarCambioPieza(id, usuarioId, `Quitada de la máquina ${maquina} (se quitó su conjunto)`);
+  return ids.length;
 }
