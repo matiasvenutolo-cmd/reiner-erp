@@ -8,28 +8,29 @@ import { reservaStock, otMaquina, movimientoStock, otPieza, otConjunto, pieza, s
 import { redirect } from "next/navigation";
 import { reservaVigente } from "@/lib/data/stock";
 import { getUsuarioActual } from "@/lib/session";
-import { cargarPiezaTerminadaAction } from "@/app/actions/stock";
+import { cargarPiezaTerminadaAction, guardarPuntosReordenAction } from "@/app/actions/stock";
 import { Codigo } from "@/components/ui/Codigo";
 import { Etiqueta, ESTADO_STOCK } from "@/components/ui/Etiqueta";
 import { capitalizar, numero } from "@/lib/formato";
-import { getPiezasFinalizadas } from "@/lib/data/stock";
+import { getListaPiezasTerminadas, sugeridoReponer } from "@/lib/data/stock";
+import { codigoConVariante } from "@/lib/variante";
 import { getConjuntos, getConfiguraciones } from "@/lib/data/maestros";
-import { FiltrosStock } from "@/components/FiltrosStock";
 
 export const dynamic = "force-dynamic";
 
 export default async function StockFinalizadoPage({
   searchParams,
 }: {
-  searchParams: Promise<{ conjunto?: string; maquina?: string; tipo?: string; estado?: string; ok?: string; error?: string }>;
+  searchParams: Promise<{ conjunto?: string; maquina?: string; tipo?: string; estado?: string; q?: string; bajo?: string; stock?: string; ok?: string; error?: string }>;
 }) {
-  const { conjunto, maquina, tipo, estado, ok, error } = await searchParams;
+  const { conjunto, maquina, tipo, estado, q, bajo, stock, ok, error } = await searchParams;
   // Tanda 2 (05/11): las piezas compradas están en Insumos; acá, los productos terminados.
   if (tipo === "comprada") redirect("/stock/insumos");
   const tipoFiltro = "fabricada" as const;
 
   const [todasPiezas, conjuntos, configuraciones, reservas, origenes, usuario, catalogo] = await Promise.all([
-    getPiezasFinalizadas({ conjuntoId: conjunto, configuracionId: maquina, tipo: tipoFiltro }),
+    // Comentarios 11/12: todas las piezas que se fabrican, con su stock y su punto de reorden, filtrables.
+    getListaPiezasTerminadas({ conjuntoId: conjunto, configuracionId: maquina, texto: q, soloBajo: bajo === "1", soloConStock: stock === "1" }),
     getConjuntos(),
     getConfiguraciones(),
     // Para qué orden está reservada cada pieza, y de qué orden salió (reorganización 30/10 §5.3).
@@ -70,23 +71,22 @@ export default async function StockFinalizadoPage({
   for (const r of reservas) reservasDe.set(r.piezaId, [...(reservasDe.get(r.piezaId) ?? []), r]);
   const origenDe = new Map(origenes.map((o) => [o.piezaId, o.codigo]));
   // Desde las tarjetas del resumen: sólo lo libre o sólo lo asignado (§2.6).
-  const piezas = todasPiezas.filter((p) => (estado === "libre" ? p.disponible - p.comprometido > 0 : estado === "asignada" ? p.comprometido > 0 : true));
-  const totalUnidades = piezas.reduce((sum, p) => sum + p.disponible, 0);
-  const totalComprometido = piezas.reduce((sum, p) => sum + p.comprometido, 0);
+  const piezas = todasPiezas.filter((p) => (estado === "libre" ? p.libre > 0 : estado === "asignada" ? p.reservado > 0 : true));
+  const totalUnidades = piezas.reduce((sum, p) => sum + p.almacen, 0);
+  const totalComprometido = piezas.reduce((sum, p) => sum + p.reservado, 0);
+  const puedeEditarPunto = usuario.rol === "taller" || usuario.rol === "direccion";
+  const cantBajo = piezas.filter((p) => p.bajo).length;
+  const filtro = new URLSearchParams(Object.entries({ tipo: "fabricada", maquina, conjunto, q, bajo, stock, estado }).filter((e): e is [string, string] => !!e[1]));
+  const volver = `/stock/finalizado?${filtro.toString()}`;
 
   return (
     <div className="space-y-6">
       <PageHeader
         titulo="Stock"
-        descripcion={`Productos terminados: piezas, conjuntos y máquinas. ${piezas.length} pieza${piezas.length === 1 ? "" : "s"} distinta${piezas.length === 1 ? "" : "s"} · ${totalUnidades} unidades, ${totalComprometido} reservadas para una orden.`}
+        descripcion={`Productos terminados: piezas, conjuntos y máquinas. ${totalUnidades} unidades en almacén, ${totalComprometido} reservadas para una orden.`}
       >
         <PestanasStock actual="/stock/finalizado?tipo=fabricada" />
       </PageHeader>
-
-      <FiltrosStock
-        conjuntos={conjuntos.map((c) => ({ id: c.id, nombre: c.nombre }))}
-        configuraciones={configuraciones.map((c) => ({ id: c.id, nombre: c.nombre }))}
-      />
 
       {ok && <Aviso tipo="ok">{ok}</Aviso>}
       {error && <Aviso tipo="error">{error}</Aviso>}
@@ -126,41 +126,137 @@ export default async function StockFinalizadoPage({
           </Link>
         </p>
       )}
-      <h2 className="text-lg font-semibold">Piezas</h2>
-      {piezas.length === 0 ? (
-        <Vacio neutro>No hay piezas con stock que coincidan con el filtro.</Vacio>
-      ) : (
-        <ul className="tarjeta divide-y divide-border">
-          {piezas.map((p) => {
-            const libre = p.disponible - p.comprometido;
-            return (
-              <li key={p.piezaId} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">
-                <div className="flex-1 min-w-48">
-                  <Link href={`/stock/pieza/${p.piezaId}`} className="font-medium hover:text-accent hover:underline">
-                    {capitalizar(p.piezaNombre)}
-                  </Link>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Codigo valor={p.piezaCodigo} />
-                    <span className="text-xs text-foreground-muted">{p.conjuntoNombre}</span>
-                    {p.tipo === "comprada" && <span className="text-xs text-foreground-muted">· se compra</span>}
-                  </div>
-                </div>
-                <span className="text-sm tabular-nums">{numero(p.disponible)} en almacén</span>
-                <span className="flex gap-1.5">
-                  {libre > 0 && <Etiqueta tono={ESTADO_STOCK.libre.tono} sinIcono>{numero(libre)} libre{libre === 1 ? "" : "s"}</Etiqueta>}
-                  {p.comprometido > 0 && (
-                    <Etiqueta tono={ESTADO_STOCK.asignada.tono} sinIcono>
-                      {numero(p.comprometido)} reservada{p.comprometido === 1 ? "" : "s"}
-                      {reservasDe.get(p.piezaId)?.length ? ` para ${reservasDe.get(p.piezaId)!.map((r) => `${r.codigo}${reservasDe.get(p.piezaId)!.length > 1 ? ` (${numero(r.cantidad)})` : ""}`).join(", ")}` : ""}
-                    </Etiqueta>
-                  )}
-                </span>
-                {origenDe.get(p.piezaId) && <span className="text-xs text-foreground-muted">salió de {origenDe.get(p.piezaId)}</span>}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      {/* Comentarios 11/12: lista de piezas terminadas por máquina y conjunto, con punto de reorden editable. */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-lg font-semibold">Piezas</h2>
+          <span className="text-sm text-foreground-muted">
+            {piezas.length} pieza{piezas.length === 1 ? "" : "s"}
+            {cantBajo > 0 && (
+              <>
+                {" · "}
+                <span className="text-naranja-fg font-medium">{cantBajo} en el punto de reorden o debajo</span>
+              </>
+            )}
+          </span>
+        </div>
+        <form method="get" className="tarjeta p-3 flex flex-wrap items-end gap-2 text-sm">
+          <input type="hidden" name="tipo" value="fabricada" />
+          <label>
+            <span className="etiqueta">Máquina</span>
+            <select name="maquina" defaultValue={maquina ?? ""} className="input w-auto">
+              <option value="">Todas</option>
+              {configuraciones.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.nombre}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="etiqueta">Conjunto</span>
+            <select name="conjunto" defaultValue={conjunto ?? ""} className="input w-auto">
+              <option value="">Todos</option>
+              {conjuntos.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.codigo} {c.nombre}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex-1 min-w-40">
+            <span className="etiqueta">Buscar</span>
+            <input name="q" defaultValue={q ?? ""} placeholder="Código o nombre" className="input" />
+          </label>
+          <label className="flex items-center gap-1.5 py-2">
+            <input type="checkbox" name="bajo" value="1" defaultChecked={bajo === "1"} /> En el punto de reorden o debajo
+          </label>
+          <label className="flex items-center gap-1.5 py-2">
+            <input type="checkbox" name="stock" value="1" defaultChecked={stock === "1"} /> Sólo con stock
+          </label>
+          <button className="btn btn-sm">Filtrar</button>
+          {filtro.size > 1 && (
+            <Link href="/stock/finalizado?tipo=fabricada" className="text-accent hover:underline py-2">
+              Limpiar
+            </Link>
+          )}
+        </form>
+
+        {piezas.length === 0 ? (
+          <Vacio neutro>No hay piezas que coincidan con el filtro.</Vacio>
+        ) : (
+          <form action={guardarPuntosReordenAction} className="space-y-2">
+            <input type="hidden" name="volver" value={volver} />
+            <div className="tarjeta overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-surface-muted text-foreground-muted text-xs">
+                  <tr>
+                    <th className="text-left px-3 py-2 font-medium">Pieza</th>
+                    <th className="text-left px-3 py-2 font-medium">Conjunto</th>
+                    <th className="text-right px-3 py-2 font-medium">En almacén</th>
+                    <th className="text-right px-3 py-2 font-medium">Reservado</th>
+                    <th className="text-right px-3 py-2 font-medium">Libre</th>
+                    <th className="text-right px-3 py-2 font-medium">En fabricación</th>
+                    <th className="text-right px-3 py-2 font-medium" title="Cuando lo libre llega a este número, se avisa a producción. 0 = sin aviso.">
+                      Punto de reorden
+                    </th>
+                    <th className="px-3 py-2" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {piezas.map((p) => (
+                    <tr key={p.id} className={`border-t border-border ${p.avisar ? "bg-naranja-bg" : ""}`}>
+                      <td className="px-3 py-2">
+                        <Link href={`/stock/pieza/${encodeURIComponent(p.id)}`} className="font-medium hover:text-accent hover:underline">
+                          {capitalizar(p.nombre)}
+                        </Link>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Codigo valor={codigoConVariante(p.codigo, p.variante)} />
+                          {origenDe.get(p.id) && <span className="text-xs text-foreground-muted">salió de {origenDe.get(p.id)}</span>}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 text-foreground-muted whitespace-nowrap">
+                        {p.conjuntoCodigo} {p.conjuntoNombre}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">{p.almacen ? numero(p.almacen) : "—"}</td>
+                      <td className="px-3 py-2 text-right tabular-nums" title={reservasDe.get(p.id)?.map((x) => `${numero(x.cantidad)} para ${x.codigo}`).join(", ")}>
+                        {p.reservado ? numero(p.reservado) : "—"}
+                      </td>
+                      <td className={`px-3 py-2 text-right tabular-nums font-semibold ${p.bajo ? "text-naranja-fg" : ""}`}>{numero(p.libre)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-foreground-muted">{p.enFabricacion ? numero(p.enFabricacion) : "—"}</td>
+                      <td className="px-3 py-2 text-right">
+                        {puedeEditarPunto ? (
+                          <>
+                            <input type="hidden" name={`orig__${p.id}`} value={p.punto ? String(p.punto) : ""} />
+                            <input name={`punto__${p.id}`} type="number" min={0} defaultValue={p.punto || ""} placeholder="—" className="input py-0.5 w-20 text-right" aria-label={`Punto de reorden de ${p.nombre}`} />
+                          </>
+                        ) : (
+                          <span className="tabular-nums">{p.punto || "—"}</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right whitespace-nowrap">
+                        {p.avisar ? (
+                          <Link href={`/ot/nueva?tipo=suelta&destino=stock&pieza=${encodeURIComponent(p.id)}&cantidad=${sugeridoReponer(p)}`} className="text-xs font-semibold text-accent hover:underline">
+                            Fabricar para stock
+                          </Link>
+                        ) : p.bajo ? (
+                          <span className="text-xs text-foreground-muted">ya en fabricación</span>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {puedeEditarPunto && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-foreground-muted">Cuando lo libre llega al punto de reorden, Gestión avisa a producción. Vacío o 0: sin aviso.</p>
+                <button className="btn">Guardar puntos de reorden</button>
+              </div>
+            )}
+          </form>
+        )}
+      </section>
 
       <section className="space-y-2">
         <h2 className="text-lg font-semibold">Conjuntos</h2>

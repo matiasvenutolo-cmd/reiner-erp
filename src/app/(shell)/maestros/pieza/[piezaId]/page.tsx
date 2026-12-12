@@ -19,7 +19,6 @@ import {
   nuevaVersionPiezaAction,
   crearVarianteAction,
   actualizarNumeroPlanoAction,
-  actualizarStockMinimoAction,
   agregarOperacionAction,
   eliminarOperacionAction,
   moverOperacionAction,
@@ -193,16 +192,6 @@ export default async function PiezaPage({
               Guardar
             </button>
           </form>
-          <form action={actualizarStockMinimoAction} className="flex items-end gap-2">
-            <input type="hidden" name="piezaId" value={pieza.id} />
-            <label className="block">
-              <span className="block text-xs font-medium text-foreground-muted mb-1">Stock mínimo</span>
-              <input name="stockMinimo" type="number" min={0} defaultValue={pieza.stockMinimo} className="input w-20" />
-            </label>
-            <button type="submit" className="text-sm text-accent hover:underline px-1 py-2">
-              Guardar
-            </button>
-          </form>
           {/* Comentarios 03/12: número = no afecta a otras piezas del conjunto; letra = sí las afecta. */}
           <form action={nuevaVersionPiezaAction} className="flex flex-wrap items-end gap-2 basis-full border-t border-border pt-3">
             <input type="hidden" name="piezaId" value={pieza.id} />
@@ -228,7 +217,6 @@ export default async function PiezaPage({
           <Dato label="Material" value={pieza.material} />
           <Dato label="Revisión" value={pieza.revision} />
           <Dato label="Nº de plano" value={pieza.numeroPlano} />
-          <Dato label="Stock mínimo" value={String(pieza.stockMinimo)} />
         </div>
       )}
 

@@ -48,7 +48,8 @@ export default async function StockPiezaPage({
   const enFabricacion = enProceso.reduce((s, e) => s + e.cantidad, 0);
   const pedido = pedidos.reduce((s, p) => s + p.cantidad, 0);
   const otsAbiertas = ordenes.filter((o) => o.estadoCalculado !== "terminada");
-  const sugeridoFabricar = Math.max(0, pieza.stockMinimo - almacen - enFabricacion) || Math.max(1, pieza.stockMinimo);
+  // Comentarios 11/12: el "stock mínimo" pasó a ser el punto de reorden (se define en Stock → Productos terminados).
+  const sugeridoFabricar = pieza.stockMinimo > 0 ? Math.max(1, pieza.stockMinimo - libre - enFabricacion + 1) : 1;
 
   return (
     <div className="max-w-4xl space-y-6">
@@ -70,7 +71,7 @@ export default async function StockPiezaPage({
               {r.cantidad} {r.otMaquinaCodigo}
             </span>
           ))}
-          {almacen < pieza.stockMinimo && <span className="badge-estado badge-alerta">debajo del mínimo ({pieza.stockMinimo})</span>}
+          {pieza.stockMinimo > 0 && libre <= pieza.stockMinimo && <span className="badge-estado badge-alerta">en el punto de reorden o debajo ({pieza.stockMinimo})</span>}
         </div>
         <Link href={`/ot/nueva?tipo=suelta&destino=stock&pieza=${encodeURIComponent(pieza.id)}&cantidad=${sugeridoFabricar}`} className="btn btn-sm">
           Fabricar para stock

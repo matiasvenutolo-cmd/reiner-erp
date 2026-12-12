@@ -17,6 +17,8 @@ import { db } from "@/lib/db/client";
 import { avisoPlanta, usuario, otPieza, pieza } from "@/lib/db/schema";
 import { resolverAvisoAction } from "@/app/actions/operario";
 import { AvisosRuta } from "@/components/orden/AvisosRuta";
+import { getAvisosReorden, sugeridoReponer } from "@/lib/data/stock";
+import { codigoConVariante } from "@/lib/variante";
 
 export const dynamic = "force-dynamic";
 
@@ -101,6 +103,42 @@ async function AvisosPlanta() {
   );
 }
 
+/**
+ * Comentarios 11/12 — piezas terminadas que llegaron a su punto de reorden y que todavía no se están reponiendo
+ * (lo que ya está en fabricación no alcanza). El punto se define en Stock → Productos terminados.
+ */
+async function AvisoReorden() {
+  const filas = await getAvisosReorden();
+  if (!filas.length) return null;
+  return (
+    <details className="rounded-lg border border-naranja-borde bg-naranja-tenue px-4 py-3">
+      <summary className="cursor-pointer font-semibold text-naranja-fg">
+        Stock en el punto de reorden · {filas.length} pieza{filas.length === 1 ? "" : "s"} para reponer
+      </summary>
+      <ul className="mt-2 divide-y divide-naranja-borde/50 text-sm">
+        {filas.map((p) => (
+          <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
+            <span className="flex-1 min-w-48">
+              <span className="font-medium">{p.nombre.charAt(0).toUpperCase() + p.nombre.slice(1)}</span>{" "}
+              <span className="font-mono text-xs text-foreground-muted">{codigoConVariante(p.codigo, p.variante)}</span>
+            </span>
+            <span className="text-xs tabular-nums">
+              {p.libre} libre{p.libre === 1 ? "" : "s"} · punto {p.punto}
+              {p.enFabricacion ? ` · ${p.enFabricacion} en fabricación` : ""}
+            </span>
+            <Link href={`/ot/nueva?tipo=suelta&destino=stock&pieza=${encodeURIComponent(p.id)}&cantidad=${sugeridoReponer(p)}`} className="btn-secundario btn-sm">
+              Fabricar para stock
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <Link href="/stock/finalizado?tipo=fabricada&bajo=1" className="text-xs text-accent hover:underline">
+        Ver en Stock
+      </Link>
+    </details>
+  );
+}
+
 /** Órdenes en curso, con su fecha estimada de finalización (prueba 1: en lugar de "¿Llegamos?"). */
 function OrdenesEnCurso({ ordenes, hoy }: { ordenes: OrdenEnCurso[]; hoy: string }) {
   if (!ordenes.length) return null;
@@ -158,6 +196,7 @@ async function Contenido({ sp }: { sp: Params }) {
     <div className="space-y-4">
       <AvisosPlanta />
       <AvisosRuta volver="/gestion" />
+      <AvisoReorden />
       <OrdenesEnCurso ordenes={enCurso} hoy={hoy} />
       {paraEnviar.length > 0 && <ParaEnviar filas={paraEnviar} />}
       <FiltrosGestion centros={centros} operarios={operarios} ordenes={ordenes} />

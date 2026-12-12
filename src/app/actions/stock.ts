@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "@/lib/revalidar";
 import { getUsuarioDePlanta } from "@/lib/session";
-import { ajustarStock, retirarStock, cargarPiezaTerminada } from "@/lib/data/stock";
+import { ajustarStock, retirarStock, cargarPiezaTerminada, guardarPuntosReorden } from "@/lib/data/stock";
 import { marcarPedido, cancelarPedido, registrarLlegadaPedido } from "@/lib/data/compras";
 
 /**
@@ -135,4 +135,29 @@ export async function cargarPiezaTerminadaAction(formData: FormData) {
   }
   revalidarStock();
   redirect(`${volver}&ok=${encodeURIComponent("Pieza cargada en Productos terminados.")}`);
+}
+
+/**
+ * Comentarios 11/12 — punto de reorden de cada pieza terminada. Lo definen producción y dirección desde Stock
+ * (antes era el "stock mínimo" de Ingeniería). Se guardan sólo los que cambiaron.
+ */
+export async function guardarPuntosReordenAction(formData: FormData) {
+  const u = await getUsuarioDePlanta();
+  const volver = String(formData.get("volver") ?? "/stock/finalizado");
+  const destino = volver.startsWith("/stock") ? volver : "/stock/finalizado";
+  if (u.rol !== "taller" && u.rol !== "direccion") volverCon(destino, new Error("El punto de reorden lo definen producción y dirección."));
+  const cambios: { piezaId: string; punto: number }[] = [];
+  for (const [k, v] of formData.entries()) {
+    const m = /^punto__(.+)$/.exec(k);
+    if (!m) continue;
+    const valor = String(v).trim();
+    if (valor === String(formData.get(`orig__${m[1]}`) ?? "")) continue;
+    const punto = valor === "" ? 0 : Math.round(Number(valor));
+    if (!Number.isFinite(punto) || punto < 0) volverCon(destino, new Error("El punto de reorden tiene que ser 0 o más."));
+    cambios.push({ piezaId: m[1], punto });
+  }
+  const n = await guardarPuntosReorden(cambios);
+  revalidarStock();
+  revalidatePath("/gestion");
+  redirect(`${destino}${destino.includes("?") ? "&" : "?"}ok=${encodeURIComponent(n ? `Punto de reorden guardado en ${n} pieza${n === 1 ? "" : "s"}.` : "No había cambios.")}`);
 }

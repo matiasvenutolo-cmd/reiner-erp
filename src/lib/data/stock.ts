@@ -606,3 +606,86 @@ export async function cargarPiezaTerminada(input: { piezaId: string; cantidad: n
     await tx.insert(movimientoStock).values({ piezaId: input.piezaId, tipo: "ingreso", cantidad: input.cantidad, usuarioId: input.usuarioId, observacion: `Carga a mano — ${input.motivo.trim()}` });
   });
 }
+
+// ── Comentarios 11/12: lista de piezas terminadas con punto de reorden ──────────
+
+export type FilaPiezaTerminada = {
+  id: string;
+  codigo: string;
+  variante: string | null;
+  nombre: string;
+  conjuntoCodigo: string;
+  conjuntoNombre: string;
+  almacen: number;
+  reservado: number;
+  libre: number;
+  enFabricacion: number;
+  punto: number;
+  /** Lo libre llegó al punto de reorden. */
+  bajo: boolean;
+  /** Bajo el punto y lo que ya está en fabricación no alcanza para pasarlo: hay que avisar a producción. */
+  avisar: boolean;
+};
+
+/**
+ * Todas las piezas que se fabrican (vigentes), con su stock y su punto de reorden, para ir filtrando por máquina,
+ * conjunto o texto. En fabricación: lo que falta terminar en órdenes en curso (orden lanzada, pieza sin cerrar).
+ */
+export async function getListaPiezasTerminadas(f: { configuracionId?: string; conjuntoId?: string; texto?: string; soloBajo?: boolean; soloConStock?: boolean } = {}): Promise<FilaPiezaTerminada[]> {
+  const enMaquina = f.configuracionId ? await piezaIdsDeConfiguracion(f.configuracionId) : null;
+  const [filas, comprometido, fabricando] = await Promise.all([
+    db
+      .select({
+        id: pieza.id,
+        codigo: pieza.codigo,
+        variante: pieza.variante,
+        nombre: pieza.nombre,
+        conjuntoCodigo: conjunto.codigo,
+        conjuntoNombre: conjunto.nombre,
+        almacen: sql<number>`coalesce(${stockPieza.cantidadDisponible}, 0)`.mapWith(Number),
+        punto: pieza.stockMinimo,
+      })
+      .from(pieza)
+      .innerJoin(conjunto, eq(conjunto.id, pieza.conjuntoId))
+      .leftJoin(stockPieza, eq(stockPieza.piezaId, pieza.id))
+      .where(and(isNull(pieza.versionDe), eq(pieza.clase, "fabricada"), f.conjuntoId ? eq(pieza.conjuntoId, f.conjuntoId) : undefined)),
+    getComprometidoBatch(),
+    db
+      .select({ id: sql<string>`coalesce(${pieza.versionDe}, ${pieza.id})`, n: sql<number>`sum(greatest(${otPieza.cantidadAFabricar} - ${otPieza.piezasOk}, 0))`.mapWith(Number) })
+      .from(otPieza)
+      .innerJoin(pieza, eq(pieza.id, otPieza.piezaId))
+      .innerJoin(otConjunto, eq(otConjunto.id, otPieza.otConjuntoId))
+      .innerJoin(otMaquina, eq(otMaquina.id, otConjunto.otMaquinaId))
+      .where(and(isNull(otPieza.fechaFin), inArray(otMaquina.estadoProyecto, ["activo", "en_montaje", "pausado"])))
+      .groupBy(sql`coalesce(${pieza.versionDe}, ${pieza.id})`),
+  ]);
+  const enFab = new Map(fabricando.map((x) => [x.id, x.n]));
+  const t = (f.texto ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  return filas
+    .filter((r) => !enMaquina || enMaquina.has(r.id))
+    .filter((r) => !t || `${r.codigo} ${r.nombre}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().includes(t))
+    .map((r) => {
+      const reservado = Math.min(r.almacen, comprometido.get(r.id) ?? 0);
+      const libre = r.almacen - reservado;
+      const enFabricacion = enFab.get(r.id) ?? 0;
+      const bajo = r.punto > 0 && libre <= r.punto;
+      return { ...r, reservado, libre, enFabricacion, bajo, avisar: bajo && libre + enFabricacion <= r.punto };
+    })
+    .filter((r) => (!f.soloBajo || r.bajo) && (!f.soloConStock || r.almacen > 0))
+    .sort((a, b) => a.conjuntoCodigo.localeCompare(b.conjuntoCodigo) || a.nombre.localeCompare(b.nombre) || (a.variante ?? "").localeCompare(b.variante ?? ""));
+}
+
+/** Para el aviso a producción: piezas bajo el punto de reorden que todavía no se están reponiendo. */
+export async function getAvisosReorden(): Promise<FilaPiezaTerminada[]> {
+  return (await getListaPiezasTerminadas({ soloBajo: true })).filter((r) => r.avisar);
+}
+
+/** Cuánto sugerir fabricar para volver a pasar el punto de reorden. */
+export function sugeridoReponer(r: Pick<FilaPiezaTerminada, "punto" | "libre" | "enFabricacion">): number {
+  return Math.max(1, r.punto - r.libre - r.enFabricacion + 1);
+}
+
+export async function guardarPuntosReorden(cambios: { piezaId: string; punto: number }[]): Promise<number> {
+  for (const c of cambios) await db.update(pieza).set({ stockMinimo: c.punto }).where(eq(pieza.id, c.piezaId));
+  return cambios.length;
+}
