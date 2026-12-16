@@ -192,20 +192,24 @@ export async function getSetupPendienteDe(usuarioId: string): Promise<{ otPiezaI
 
 /** Lo que muestra la tarjeta del operario (§3.2), en orden de importancia. */
 export async function getDetalleTarea(t: Pick<Tarea, "otPiezaId" | "operacionId" | "piezaCodigo" | "cantidad" | "posicion">): Promise<DetalleTarea> {
+  // La pieza es la de la orden, no la del código: las variantes (V1, V2…) y las versiones guardadas comparten código,
+  // y con el código la tablet mostraba el material y la hoja de ruta de otra.
+  const [deLaOrden] = await db.select({ piezaId: otPieza.piezaId }).from(otPieza).where(eq(otPieza.id, t.otPiezaId));
+  const piezaId = deLaOrden?.piezaId ?? t.piezaCodigo;
   const [ruta, [pz], adj, notas] = await Promise.all([
     db
       .select({ o: operacion, nombre: proceso.nombre, ds: proceso.setupMin, dm: proceso.minPorUnidad, disp: dispositivo.nombre })
       .from(operacion)
       .innerJoin(proceso, eq(proceso.id, operacion.procesoId))
       .leftJoin(dispositivo, eq(dispositivo.id, operacion.dispositivoId))
-      .where(eq(operacion.piezaId, t.piezaCodigo))
+      .where(eq(operacion.piezaId, piezaId))
       .orderBy(asc(operacion.secuencia)),
-    db.select({ material: pieza.material }).from(pieza).where(eq(pieza.id, t.piezaCodigo)),
-    db.select().from(piezaAdjunto).where(and(eq(piezaAdjunto.piezaId, t.piezaCodigo), inArray(piezaAdjunto.tipo, ["plano"]))),
+    db.select({ material: pieza.material }).from(pieza).where(eq(pieza.id, piezaId)),
+    db.select().from(piezaAdjunto).where(and(eq(piezaAdjunto.piezaId, piezaId), inArray(piezaAdjunto.tipo, ["plano"]))),
     db
       .select()
       .from(piezaNota)
-      .where(and(eq(piezaNota.piezaId, t.piezaCodigo), sql`${piezaNota.createdAt} > now() - interval '60 days'`))
+      .where(and(eq(piezaNota.piezaId, piezaId), sql`${piezaNota.createdAt} > now() - interval '60 days'`))
       .orderBy(desc(piezaNota.createdAt))
       .limit(2),
   ]);
