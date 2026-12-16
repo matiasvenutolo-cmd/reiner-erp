@@ -81,6 +81,7 @@ export async function sembrarEstimaciones(): Promise<string[]> {
       { id: "herramienta", codigo: "HERRAMIENTA", nombre: "Herramienta" },
       { id: "calidad", codigo: "CALIDAD", nombre: "Calidad" },
       { id: "me-llamaron", codigo: "ME_LLAMARON", nombre: "Me llamaron" },
+      { id: "fin-del-dia", codigo: "FIN_DEL_DIA", nombre: "Fin del día" },
     ])
     .onConflictDoNothing();
 

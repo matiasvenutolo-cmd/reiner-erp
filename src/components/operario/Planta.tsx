@@ -136,7 +136,7 @@ export function Cronometro({ desde, tono = "neutro", estimadoMin }: { desde: str
 
 // ── Motivos en botones grandes ──
 
-type Motivo = { valor: string; label: string };
+type Motivo = { valor: string; label: string; /** Ocupa el renglón entero. */ ancho?: boolean };
 
 /** Botón secundario que abre los motivos en botones grandes; cada motivo envía el formulario. */
 export function Motivos({
@@ -160,7 +160,7 @@ export function Motivos({
       {conTexto && <input name="texto" placeholder={conTexto} className="input text-lg" />}
       <div className="grid grid-cols-2 gap-3">
         {motivos.map((m) => (
-          <button key={m.valor} name={nombre} value={m.valor} className="btn-secundario min-h-14 whitespace-normal text-base">
+          <button key={m.valor} name={nombre} value={m.valor} className={`btn-secundario min-h-14 whitespace-normal text-base ${m.ancho ? "col-span-2" : ""}`}>
             {m.label}
           </button>
         ))}

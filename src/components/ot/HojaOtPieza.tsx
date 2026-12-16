@@ -2,20 +2,29 @@ import Image from "next/image";
 import type { OtPieza } from "@/lib/db/schema";
 import { getEstadoYOperacionActual, getContextoOtPieza } from "@/lib/data/ot";
 import { getPieza, getConjunto, nombreOperacion } from "@/lib/data/maestros";
-import { getHistorialOtPieza, getTiposParada, resumirHistorialPorOperacion } from "@/lib/data/ejecucion";
+import { getHistorialOtPieza, getTiposParada } from "@/lib/data/ejecucion";
+import { resumirHistorialPorOperacion } from "@/lib/tiempos";
 import { formatearDuracion } from "@/lib/formato";
 import { getUsuario } from "@/lib/data/usuarios";
 
 function formatearFecha(fecha: Date | null): string {
   if (!fecha) return "";
-  return new Date(fecha).toLocaleDateString("es-AR", { year: "numeric", month: "2-digit", day: "2-digit" });
+  return new Date(fecha).toLocaleDateString("es-AR", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "America/Argentina/Buenos_Aires" });
+}
+
+/** "Herramienta ×2, Otra" en vez de repetir cada una. */
+function contarPorTipo(nombres: string[]): string {
+  const veces = new Map<string, number>();
+  for (const n of nombres) veces.set(n, (veces.get(n) ?? 0) + 1);
+  return [...veces].map(([n, v]) => (v > 1 ? `${n} ×${v}` : n)).join(", ");
 }
 
 /**
  * Hoja imprimible de la "OT de pieza" (2ª ronda de devolución de Fase 2,
  * docs/06-backlog-release-3.md §20): reproduce el papel que hoy llena
- * taller a mano. Los campos que el sistema todavía no modela (Armado de
- * máquina, Fabricación/dimensiones, medidas toleradas/no toleradas, Relevo)
+ * taller a mano. Armado de máquina y Fabricación llevan el tiempo trabajado y
+ * las paradas van aparte (16/12). Los campos que el sistema todavía no modela
+ * (medidas toleradas/no toleradas, Relevo)
  * se imprimen en blanco para completar a mano, igual que en el papel
  * original — no son datos inventados, son huecos del formulario real.
  * Se usa sola (/ot/[id]/pieza/[otPiezaId]/imprimir) y en las hojas del día
@@ -41,9 +50,11 @@ export async function HojaOtPieza({ otPieza }: { otPieza: OtPieza }) {
       return {
         op,
         operario: operarios.map((o) => o?.nombre).filter(Boolean).join(", "),
-        paradasTexto: paradas.map((p) => nombreTipoParada.get(p.tipoParadaId) ?? "—").join(", "),
-        paradasTiempo: formatearDuracion(paradas.reduce((sum, p) => sum + (p.duracionSeg ?? 0), 0) || null, ""),
-        tiempoTotal: formatearDuracion(resumen?.duracionSeg ?? null, ""),
+        setup: formatearDuracion(resumen?.setupSeg ?? null, ""),
+        fabricacion: formatearDuracion(resumen?.fabricacionSeg ?? null, ""),
+        paradasTexto: contarPorTipo(paradas.map((p) => nombreTipoParada.get(p.tipoParadaId) ?? "—")),
+        paradasTiempo: formatearDuracion(resumen?.paradasSeg || null, ""),
+        tiempoTotal: formatearDuracion(resumen?.totalSeg ?? null, ""),
       };
     }),
   );
@@ -91,25 +102,25 @@ export async function HojaOtPieza({ otPieza }: { otPieza: OtPieza }) {
             <tr className="text-[10px] uppercase">
               <th className="border border-foreground/40 px-1.5 py-1 text-left">Proceso de fabricación</th>
               <th className="border border-foreground/40 px-1.5 py-1 w-10">OPS</th>
-              <th className="border border-foreground/40 px-1.5 py-1 w-28">Operario</th>
+              <th className="border border-foreground/40 px-1.5 py-1 w-20">Operario</th>
               <th className="border border-foreground/40 px-1.5 py-1 w-20">Armado de máq</th>
               <th className="border border-foreground/40 px-1.5 py-1 w-24">Fabricación</th>
               <th className="border border-foreground/40 px-1.5 py-1 w-20">Errores/paradas — tipo</th>
-              <th className="border border-foreground/40 px-1.5 py-1 w-16">Tiempo</th>
-              <th className="border border-foreground/40 px-1.5 py-1 w-16">Tiempo total</th>
+              <th className="border border-foreground/40 px-1.5 py-1 w-20">Tiempo de parada</th>
+              <th className="border border-foreground/40 px-1.5 py-1 w-20">Total con paradas</th>
             </tr>
           </thead>
           <tbody>
-            {filas.map(({ op, operario, paradasTexto, paradasTiempo, tiempoTotal }) => (
+            {filas.map(({ op, operario, setup, fabricacion, paradasTexto, paradasTiempo, tiempoTotal }) => (
               <tr key={op.id} className="h-7">
                 <td className="border border-foreground/40 px-1.5">{nombreOperacion(op)}</td>
                 <td className="border border-foreground/40 px-1.5 text-center">{op.ops ?? ""}</td>
                 <td className="border border-foreground/40 px-1.5">{operario}</td>
-                <td className="border border-foreground/40 px-1.5"></td>
-                <td className="border border-foreground/40 px-1.5"></td>
+                <td className="border border-foreground/40 px-1.5 whitespace-nowrap">{setup}</td>
+                <td className="border border-foreground/40 px-1.5 whitespace-nowrap">{fabricacion}</td>
                 <td className="border border-foreground/40 px-1.5">{paradasTexto}</td>
-                <td className="border border-foreground/40 px-1.5">{paradasTiempo}</td>
-                <td className="border border-foreground/40 px-1.5">{tiempoTotal}</td>
+                <td className="border border-foreground/40 px-1.5 whitespace-nowrap">{paradasTiempo}</td>
+                <td className="border border-foreground/40 px-1.5 whitespace-nowrap">{tiempoTotal}</td>
               </tr>
             ))}
             {Array.from({ length: Math.max(0, 3 - filas.length) }).map((_, i) => (
@@ -170,7 +181,7 @@ export async function HojaOtPieza({ otPieza }: { otPieza: OtPieza }) {
           <tbody>
             {Array.from({ length: 3 }).map((_, i) => (
               <tr key={i} className="h-6">
-                {Array.from({ length: 8 }).map((_, j) => (
+                {Array.from({ length: 9 }).map((_, j) => (
                   <td key={j} className="border border-foreground/40 px-1.5"></td>
                 ))}
               </tr>

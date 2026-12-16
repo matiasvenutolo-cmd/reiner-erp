@@ -5,6 +5,7 @@ import { hoyISO } from "@/lib/fecha";
 import type { Tarea } from "@/lib/planning/motor";
 import type { DetalleTarea } from "@/lib/data/operario";
 import { Cronometro, FormPlanta, Motivos, Terminar } from "./Planta";
+import { FIN_DEL_DIA } from "@/lib/tiempos";
 
 /**
  * Vista de operario (mejoras de usabilidad §3): una sola tarea grande y un
@@ -21,6 +22,7 @@ const MOTIVOS_NO_PUEDO = [
 ];
 
 export const MOTIVOS_PARADA = [
+  { valor: FIN_DEL_DIA, label: "Fin del día", ancho: true },
   { valor: "falta-material", label: "Falta material" },
   { valor: "maquina", label: "Máquina" },
   { valor: "herramienta", label: "Herramienta" },
@@ -193,8 +195,8 @@ export function BotonesPorEmpezar({ tarea, campos, setupTerminado }: { tarea: Ta
 export function BotonesEnCurso({
   registro, parada, tarea, detalle, disponibles, campos,
 }: {
-  registro: { id: string; tipo: "setup" | "ejecucion"; inicio: Date; otPiezaId: string; operacionId: string };
-  parada: { inicio: Date; motivo: string } | null;
+  registro: { id: string; tipo: "setup" | "ejecucion"; /** Inicio corrido por lo que estuvo parada: el cronómetro cuenta sólo lo trabajado. */ cuentaDesde: Date; otPiezaId: string; operacionId: string };
+  parada: { inicio: Date; motivo: string; finDelDia: boolean } | null;
   tarea: Pick<Tarea, "otPiezaId" | "operacionId">;
   detalle: DetalleTarea;
   disponibles: number;
@@ -204,10 +206,17 @@ export function BotonesEnCurso({
   if (parada)
     return (
       <div className="space-y-4">
-        <div className="rounded-xl border-2 border-naranja bg-naranja-tenue p-4 text-center space-y-1">
-          <div className="text-naranja-fg font-semibold">Parada · {parada.motivo}</div>
-          <Cronometro desde={parada.inicio.toISOString()} tono="naranja" />
-        </div>
+        {parada.finDelDia ? (
+          <div className="rounded-xl bg-surface-muted p-4 text-center space-y-1">
+            <div className="font-semibold">Fin del día</div>
+            <div className="text-[15px] text-foreground-muted">Quedó guardada. Cuando vuelvas, tocá Seguir.</div>
+          </div>
+        ) : (
+          <div className="rounded-xl border-2 border-naranja bg-naranja-tenue p-4 text-center space-y-1">
+            <div className="text-naranja-fg font-semibold">Parada · {parada.motivo}</div>
+            <Cronometro desde={parada.inicio.toISOString()} tono="naranja" />
+          </div>
+        )}
         <FormPlanta accion="seguir" campos={base}>
           <button className="btn w-full text-lg">
             <Icono nombre="empezar" className="w-6 h-6" /> Seguir
@@ -234,7 +243,7 @@ export function BotonesEnCurso({
       <div className="space-y-4">
         <div className="rounded-xl bg-surface-muted p-4 text-center">
           <div className="font-semibold mb-1">En setup</div>
-          <Cronometro desde={registro.inicio.toISOString()} estimadoMin={detalle.setupMin} />
+          <Cronometro desde={registro.cuentaDesde.toISOString()} estimadoMin={detalle.setupMin} />
         </div>
         <FormPlanta accion="terminarSetup" campos={base}>
           <button className="btn w-full text-lg">
@@ -248,7 +257,7 @@ export function BotonesEnCurso({
     <div className="space-y-4">
       <div className="rounded-xl bg-surface-muted p-4 text-center">
         <div className="font-semibold mb-1">Fabricando</div>
-        <Cronometro desde={registro.inicio.toISOString()} estimadoMin={detalle.minPorUnidad * disponibles} />
+        <Cronometro desde={registro.cuentaDesde.toISOString()} estimadoMin={detalle.minPorUnidad * disponibles} />
       </div>
       <Terminar campos={base} disponibles={disponibles} />
       {paradaBoton}

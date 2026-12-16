@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, getTableColumns } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { otPieza, otConjunto, otMaquina, pieza, operacion, proceso, centroTrabajo, colaTarea, registroOperacion, usuario, cliente, configuracion } from "@/lib/db/schema";
 import { getPlan } from "@/lib/planning/datos";
+import { segTrabajados } from "@/lib/data/seg-trabajados";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ImprimirButton } from "@/components/ImprimirButton";
 import { EstadoPiezaChip } from "@/components/v2/EstadoPieza";
@@ -24,8 +25,8 @@ const ESTADO_PASO: Record<string, { texto: string; clase: string }> = {
 
 /**
  * Ficha de una pieza en fabricación (prueba 1, 05/11), desde Gestión: todos los pasos de su hoja de ruta con el
- * centro, quién lo tiene asignado o quién lo hizo, el estado, el tiempo estimado contra el real y las fechas del
- * plan. Se va actualizando sola con cada asignación y con lo que se carga en la tablet, y se imprime.
+ * centro, quién lo tiene asignado o quién lo hizo, el estado, el tiempo estimado contra el real (sin las paradas)
+ * y las fechas del plan. Se va actualizando sola con cada asignación y con lo que se carga en la tablet, y se imprime.
  */
 export default async function FichaPiezaPage({ params }: { params: Promise<{ otPiezaId: string }> }) {
   const { otPiezaId } = await params;
@@ -49,7 +50,7 @@ export default async function FichaPiezaPage({ params }: { params: Promise<{ otP
       .where(eq(operacion.piezaId, fila.op.piezaId))
       .orderBy(asc(operacion.secuencia)),
     db.select().from(colaTarea).where(eq(colaTarea.otPiezaId, otPiezaId)),
-    db.select().from(registroOperacion).where(eq(registroOperacion.otPiezaId, otPiezaId)).orderBy(asc(registroOperacion.inicio)),
+    db.select({ ...getTableColumns(registroOperacion), trabajadoSeg: segTrabajados() }).from(registroOperacion).where(eq(registroOperacion.otPiezaId, otPiezaId)).orderBy(asc(registroOperacion.inicio)),
     db.select({ id: centroTrabajo.id, nombre: centroTrabajo.nombre }).from(centroTrabajo),
     db.select({ id: usuario.id, nombre: usuario.nombre }).from(usuario),
   ]);
@@ -65,7 +66,7 @@ export default async function FichaPiezaPage({ params }: { params: Promise<{ otP
     const delPaso = registros.filter((x) => x.operacionId === r.id);
     // Compras se cierra al recibir el material: tiene fecha, pero no es tiempo ni trabajo de un operario.
     const regs = r.tipo === "compras" ? [] : delPaso;
-    const realSeg = regs.reduce((n, x) => n + (x.duracionSeg ?? 0), 0);
+    const realSeg = regs.reduce((n, x) => n + (x.trabajadoSeg ?? 0), 0);
     const hicieron = [...new Set(regs.map((x) => nombre.get(x.usuarioId) ?? "—"))];
     const fin = delPaso.filter((x) => x.fin).at(-1)?.fin ?? null;
     return {

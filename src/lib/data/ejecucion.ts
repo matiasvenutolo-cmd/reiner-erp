@@ -15,6 +15,8 @@
  * operario trabaja en otra.
  */
 import { piezaVigente } from "./versiones";
+import { segTrabajados } from "./seg-trabajados";
+import { FIN_DEL_DIA } from "@/lib/tiempos";
 import { ingresarPiezaTerminada } from "./stock";
 import { getColaDe, tomarTareaSiEstaLibre } from "./gestion";
 import { eq, and, isNull, isNotNull, sql, desc, inArray } from "drizzle-orm";
@@ -30,7 +32,7 @@ export async function getTiposParada(): Promise<TipoParada[]> {
   return db.select().from(tipoParada);
 }
 
-export type OperacionAbierta = RegistroOperacion & { pausada: boolean; piezaNombre: string; otPiezaCodigo: string };
+export type OperacionAbierta = RegistroOperacion & { pausada: boolean; /** La dejó con "Fin del día": es la que sigue al volver. */ finDelDia: boolean; piezaNombre: string; otPiezaCodigo: string };
 
 /** Operaciones abiertas del operario: como mucho una en curso y las que dejó en pausa. */
 export async function getOperacionesAbiertas(usuarioId: string): Promise<OperacionAbierta[]> {
@@ -43,11 +45,11 @@ export async function getOperacionesAbiertas(usuarioId: string): Promise<Operaci
     .orderBy(desc(registroOperacion.inicio));
   if (rows.length === 0) return [];
   const pausadas = await db
-    .select({ registroOperacionId: parada.registroOperacionId })
+    .select({ registroOperacionId: parada.registroOperacionId, tipoParadaId: parada.tipoParadaId })
     .from(parada)
     .where(and(inArray(parada.registroOperacionId, rows.map((r) => r.registro.id)), isNull(parada.fin)));
-  const idsPausados = new Set(pausadas.map((p) => p.registroOperacionId));
-  return rows.map((r) => ({ ...r.registro, pausada: idsPausados.has(r.registro.id), piezaNombre: r.piezaNombre, otPiezaCodigo: r.otPiezaCodigo }));
+  const motivoPausa = new Map(pausadas.map((p) => [p.registroOperacionId, p.tipoParadaId]));
+  return rows.map((r) => ({ ...r.registro, pausada: motivoPausa.has(r.registro.id), finDelDia: motivoPausa.get(r.registro.id) === FIN_DEL_DIA, piezaNombre: r.piezaNombre, otPiezaCodigo: r.otPiezaCodigo }));
 }
 
 /** La operación en curso (abierta y sin pausa) del operario, si tiene una. */
@@ -107,6 +109,15 @@ export async function getParadaAbierta(registroOperacionId: string): Promise<Par
     .from(parada)
     .where(and(eq(parada.registroOperacionId, registroOperacionId), isNull(parada.fin)));
   return row ?? null;
+}
+
+/** Segundos que una operación ya estuvo parada (paradas cerradas): el cronómetro de la tablet los descuenta. */
+export async function getSegundosParados(registroOperacionId: string): Promise<number> {
+  const [row] = await db
+    .select({ seg: sql<number>`coalesce(sum(${parada.duracionSeg}), 0)`.mapWith(Number) })
+    .from(parada)
+    .where(and(eq(parada.registroOperacionId, registroOperacionId), isNotNull(parada.fin)));
+  return row?.seg ?? 0;
 }
 
 export type ParadaActiva = {
@@ -405,13 +416,14 @@ export type TiempoEstandar = { promedio: number; minimo: number; maximo: number;
  * Tiempo estándar por pieza × operación × tipo, calculado sobre el
  * histórico acumulado (RF-08). Devuelve rango y no sólo promedio, porque
  * con 2-3 máquinas por año un promedio simple engaña (ver docs/01-analisis.md §5).
+ * Es tiempo trabajado: las paradas no cuentan (16/12).
  */
 export async function getTiempoEstandar(operacionId: string, tipo: "setup" | "ejecucion"): Promise<TiempoEstandar | null> {
   const [row] = await db
     .select({
-      promedio: sql<number>`avg(${registroOperacion.duracionSeg})`.mapWith(Number),
-      minimo: sql<number>`min(${registroOperacion.duracionSeg})`.mapWith(Number),
-      maximo: sql<number>`max(${registroOperacion.duracionSeg})`.mapWith(Number),
+      promedio: sql<number>`avg(${segTrabajados()})`.mapWith(Number),
+      minimo: sql<number>`min(${segTrabajados()})`.mapWith(Number),
+      maximo: sql<number>`max(${segTrabajados()})`.mapWith(Number),
       observaciones: sql<number>`count(*)`.mapWith(Number),
     })
     .from(registroOperacion)
@@ -440,22 +452,6 @@ export async function getHistorialOtPieza(otPiezaId: string) {
       paradas: await db.select().from(parada).where(eq(parada.registroOperacionId, r.id)),
     })),
   );
-}
-
-export type ResumenOperacion = { usuarioIds: string[]; duracionSeg: number | null; paradas: Parada[] };
-
-/** Junta todos los registros de cada operación (setup + fabricación, o más de
- * un turno): antes la ficha mostraba sólo el último y perdía el setup y sus paradas. */
-export function resumirHistorialPorOperacion(historial: Awaited<ReturnType<typeof getHistorialOtPieza>>): Map<string, ResumenOperacion> {
-  const resumen = new Map<string, ResumenOperacion>();
-  for (const { registro, paradas } of historial) {
-    const r = resumen.get(registro.operacionId) ?? { usuarioIds: [], duracionSeg: null, paradas: [] };
-    if (!r.usuarioIds.includes(registro.usuarioId)) r.usuarioIds.push(registro.usuarioId);
-    if (registro.duracionSeg !== null) r.duracionSeg = (r.duracionSeg ?? 0) + registro.duracionSeg;
-    r.paradas.push(...paradas);
-    resumen.set(registro.operacionId, r);
-  }
-  return resumen;
 }
 
 /**

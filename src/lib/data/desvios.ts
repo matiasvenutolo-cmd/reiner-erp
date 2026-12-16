@@ -11,6 +11,7 @@ import { and, eq, isNull, like } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { tareaBloqueo, otPieza, otConjunto, pieza, operacion, proceso, colaTarea, planAjuste, necesidadCompraOrden, usuario, registroOperacion } from "@/lib/db/schema";
 import { MOTIVO_SALIO_MAL } from "./ejecucion";
+import { segTrabajados } from "./seg-trabajados";
 import { controlaMateriaPrima } from "./materia-prima";
 
 export const DECISION_REPROCESO = "Reprocesar";
@@ -128,7 +129,7 @@ export async function getResumenDesvios(): Promise<{ reprocesos: number; horasRe
   let seg = 0;
   for (const d of reprocesos) {
     const regs = await db
-      .select({ inicio: registroOperacion.inicio, dur: registroOperacion.duracionSeg })
+      .select({ inicio: registroOperacion.inicio, dur: segTrabajados() })
       .from(registroOperacion)
       .where(and(eq(registroOperacion.otPiezaId, d.otPiezaId), eq(registroOperacion.operacionId, d.operacionId)));
     // El tiempo del reproceso: lo trabajado en ese paso después de la decisión.

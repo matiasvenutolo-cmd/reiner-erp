@@ -4,8 +4,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getOtPieza, getEstadoYOperacionActual, getContextoOtPieza } from "@/lib/data/ot";
 import { getPieza, getConjunto, nombreOperacion } from "@/lib/data/maestros";
-import { getHistorialOtPieza, getTiempoEstandar, resumirHistorialPorOperacion } from "@/lib/data/ejecucion";
-import { formatearDuracion } from "@/lib/formato";
+import { getHistorialOtPieza, getTiempoEstandar, getTiposParada, type TiempoEstandar } from "@/lib/data/ejecucion";
+import { duracionParada, resumirHistorialPorOperacion } from "@/lib/tiempos";
+import { formatearDuracion, plural } from "@/lib/formato";
 import { getUsuario } from "@/lib/data/usuarios";
 import { getTareasRevisionDePieza, getItemsTareaRevision } from "@/lib/data/revision";
 import { getAsignacionesVigentesBatch } from "@/lib/data/planificacion";
@@ -25,13 +26,14 @@ export default async function OtPiezaPage({ params }: { params: Promise<{ id: st
   const otPieza = await getOtPieza(otPiezaId);
   if (!otPieza) notFound();
 
-  const [pieza, historial, { estado, sinRouting, routing, operacionActual }, tareasRevision, asignaciones, contexto] = await Promise.all([
+  const [pieza, historial, { estado, sinRouting, routing, operacionActual }, tareasRevision, asignaciones, contexto, tiposParada] = await Promise.all([
     getPieza(otPieza.piezaId),
     getHistorialOtPieza(otPieza.id),
     getEstadoYOperacionActual(otPieza),
     getTareasRevisionDePieza(otPieza.id),
     getAsignacionesVigentesBatch([otPieza.id]),
     getContextoOtPieza(otPieza.id),
+    getTiposParada(),
   ]);
   const asignacion = asignaciones.get(otPieza.id);
   const conjunto = pieza ? await getConjunto(pieza.conjuntoId) : null;
@@ -50,6 +52,9 @@ export default async function OtPiezaPage({ params }: { params: Promise<{ id: st
     })),
   );
   const tiempoPorOp = new Map(tiempos.map((t) => [t.operacionId, t]));
+  const nombreTipoParada = new Map(tiposParada.map((t) => [t.id, t.nombre]));
+  const paradas = routing.flatMap((op, i) => (resumenPorOperacion.get(op.id)?.paradas ?? []).map((p) => ({ p, paso: `${i + 1}. ${nombreOperacion(op)}` })));
+  const cuando = (d: Date) => d.toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "America/Argentina/Buenos_Aires" });
 
   return (
     <div className="max-w-4xl space-y-6">
@@ -221,16 +226,17 @@ export default async function OtPiezaPage({ params }: { params: Promise<{ id: st
                   <th className="text-left px-4 py-2 font-medium w-10">#</th>
                   <th className="text-left px-4 py-2 font-medium">Proceso</th>
                   <th className="text-left px-4 py-2 font-medium">Operario</th>
-                  <th className="text-right px-4 py-2 font-medium">Tiempo real</th>
-                  <th className="text-right px-4 py-2 font-medium">Tiempo estándar</th>
-                  <th className="text-right px-4 py-2 font-medium">Errores/paradas</th>
+                  <th className="text-right px-4 py-2 font-medium">Setup</th>
+                  <th className="text-right px-4 py-2 font-medium">Fabricación</th>
+                  <th className="text-right px-4 py-2 font-medium">Paradas</th>
+                  <th className="text-right px-4 py-2 font-medium">Total con paradas</th>
                 </tr>
               </thead>
               <tbody>
                 {await Promise.all(
                   routing.map(async (op, i) => {
                     const resumen = resumenPorOperacion.get(op.id);
-                    const tstd = tiempoPorOp.get(op.id)?.ejecucion;
+                    const estandar = tiempoPorOp.get(op.id);
                     const operarios = resumen ? await Promise.all(resumen.usuarioIds.map((u) => getUsuario(u))) : [];
                     const esActual = operacionActual?.id === op.id;
                     return (
@@ -238,18 +244,24 @@ export default async function OtPiezaPage({ params }: { params: Promise<{ id: st
                         <td className="px-4 py-2.5 text-foreground-muted">{i + 1}</td>
                         <td className="px-4 py-2.5">
                           {nombreOperacion(op)}
-                          {esActual && <span className="badge-estado badge-en_curso ml-2">actual</span>}
+                          {esActual && <span className="badge-estado badge-en_curso ml-2">{resumen?.enCurso ? "en curso" : "actual"}</span>}
                         </td>
                         <td className="px-4 py-2.5 text-foreground-muted">
                           {operarios.map((o) => o?.nombre).filter(Boolean).join(", ") || "—"}
                         </td>
-                        <td className="px-4 py-2.5 text-right tabular-nums">{formatearDuracion(resumen?.duracionSeg ?? null)}</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums text-foreground-muted">
-                          {tstd ? `${formatearDuracion(tstd.promedio)} (n=${tstd.observaciones})` : "sin histórico"}
+                        <TiempoPaso seg={resumen?.setupSeg ?? null} estandar={estandar?.setup ?? null} />
+                        <TiempoPaso seg={resumen?.fabricacionSeg ?? null} estandar={estandar?.ejecucion ?? null} />
+                        <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
+                          {resumen?.paradas.length ? (
+                            <>
+                              {formatearDuracion(resumen.paradasSeg)}
+                              <div className="text-xs text-foreground-muted">{plural(resumen.paradas.length, "parada")}</div>
+                            </>
+                          ) : (
+                            "—"
+                          )}
                         </td>
-                        <td className="px-4 py-2.5 text-right tabular-nums text-foreground-muted">
-                          {resumen?.paradas.length ?? 0}
-                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap text-foreground-muted">{formatearDuracion(resumen?.totalSeg ?? null)}</td>
                       </tr>
                     );
                   }),
@@ -258,8 +270,53 @@ export default async function OtPiezaPage({ params }: { params: Promise<{ id: st
             </table>
           </div>
         )}
+        <p className="mt-2 text-xs text-foreground-muted">Setup y fabricación son tiempo trabajado, sin las paradas.</p>
       </div>
+
+      {paradas.length > 0 && (
+        <div>
+          <h2 className="text-sm font-semibold mb-2">Paradas</h2>
+          <div className="tarjeta overflow-hidden overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-surface-muted text-foreground-muted text-xs">
+                <tr>
+                  <th className="text-left px-4 py-2 font-medium">Paso</th>
+                  <th className="text-left px-4 py-2 font-medium">Motivo</th>
+                  <th className="text-left px-4 py-2 font-medium">Paró</th>
+                  <th className="text-left px-4 py-2 font-medium">Siguió</th>
+                  <th className="text-right px-4 py-2 font-medium">Duración</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paradas.map(({ p, paso }) => (
+                  <tr key={p.id} className="border-t border-border">
+                    <td className="px-4 py-2.5">{paso}</td>
+                    <td className="px-4 py-2.5">{nombreTipoParada.get(p.tipoParadaId) ?? "—"}</td>
+                    <td className="px-4 py-2.5 tabular-nums">{cuando(p.inicio)}</td>
+                    <td className="px-4 py-2.5 tabular-nums">{p.fin ? cuando(p.fin) : "Sigue parada"}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{formatearDuracion(duracionParada(p))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+/** Tiempo trabajado de un paso y, debajo, el estándar (promedio de lo medido). */
+function TiempoPaso({ seg, estandar }: { seg: number | null; estandar: TiempoEstandar | null }) {
+  return (
+    <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
+      {formatearDuracion(seg)}
+      {estandar && (
+        <div className="text-xs text-foreground-muted">
+          estándar {formatearDuracion(estandar.promedio)} (n={estandar.observaciones})
+        </div>
+      )}
+    </td>
   );
 }
 

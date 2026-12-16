@@ -1,10 +1,11 @@
 import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
-import { eq, inArray } from "drizzle-orm";
+import { eq, getTableColumns, inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { otMaquina, otConjunto, otPieza, pieza, configuracion, cliente, colaTarea, registroOperacion, usuario } from "@/lib/db/schema";
 import { getPlan } from "@/lib/planning/datos";
+import { segTrabajados } from "@/lib/data/seg-trabajados";
 import { ImprimirButton } from "@/components/ImprimirButton";
 import { EstadoPiezaChip } from "@/components/v2/EstadoPieza";
 import { estadoDePieza } from "@/lib/estado-pieza";
@@ -48,7 +49,7 @@ export default async function InformeOrdenPage({ params }: { params: Promise<{ i
   const ids = piezas.map((x) => x.id);
   const [cola, registros, personas] = await Promise.all([
     ids.length ? db.select().from(colaTarea).where(inArray(colaTarea.otPiezaId, ids)) : [],
-    ids.length ? db.select().from(registroOperacion).where(inArray(registroOperacion.otPiezaId, ids)) : [],
+    ids.length ? db.select({ ...getTableColumns(registroOperacion), trabajadoSeg: segTrabajados() }).from(registroOperacion).where(inArray(registroOperacion.otPiezaId, ids)) : [],
     db.select({ id: usuario.id, nombre: usuario.nombre }).from(usuario),
   ]);
   const nombre = new Map(personas.map((u) => [u.id, u.nombre]));
@@ -57,7 +58,7 @@ export default async function InformeOrdenPage({ params }: { params: Promise<{ i
     .map((x) => {
       const ts = tareas.filter((t) => t.otPiezaId === x.id).sort((a, b) => a.posicion - b.posicion);
       const internas = ts.filter((t) => t.tipo === "interno");
-      const real = registros.filter((r) => r.otPiezaId === x.id && r.operacionId && internas.some((t) => t.operacionId === r.operacionId)).reduce((n, r) => n + (r.duracionSeg ?? 0), 0) / 3600;
+      const real = registros.filter((r) => r.otPiezaId === x.id && r.operacionId && internas.some((t) => t.operacionId === r.operacionId)).reduce((n, r) => n + (r.trabajadoSeg ?? 0), 0) / 3600;
       return {
         x,
         ts,

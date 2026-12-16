@@ -5,8 +5,10 @@
  * - Tiempos: real contra estimado por pieza y paso, ordenado por mayor desvío, y el peso del setup por centro.
  * - Paradas y rechazos: por motivo, con las horas perdidas, los rechazos por pieza y los "No puedo hacer esta".
  */
-import { and, eq, gte, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, ne, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db/client";
+import { segTrabajados } from "./seg-trabajados";
+import { FIN_DEL_DIA } from "@/lib/tiempos";
 import { registroOperacion, operacion, proceso, pieza, otPieza, parada, tipoParada, tareaBloqueo, usuario, centroTrabajo, colaTarea } from "@/lib/db/schema";
 import { getPlan, DEFAULT, MOTIVO_BLOQUEO } from "@/lib/planning/datos";
 import { esHabil } from "@/lib/planning/calendario";
@@ -168,8 +170,8 @@ export async function getTiempos(ex: Pick<typeof db, "execute"> = db) {
   }>(sql`
     select o.id operacion_id, p.id pieza_id, p.nombre pieza, p.codigo, coalesce(nullif(trim(o.descripcion), ''), pr.nombre) paso, o.secuencia,
       coalesce(o.setup_min, pr.setup_min) setup_est, coalesce(o.min_por_unidad, pr.min_por_unidad)::float unidad_est,
-      (avg(r.duracion_seg) filter (where r.tipo = 'setup') / 60.0)::float setup_real,
-      (sum(r.duracion_seg) filter (where r.tipo = 'ejecucion') / 60.0 / nullif(sum(coalesce(r.piezas_ok, 0) + coalesce(r.piezas_rechazadas, 0)) filter (where r.tipo = 'ejecucion'), 0))::float unidad_real,
+      (avg(${segTrabajados("r")}) filter (where r.tipo = 'setup') / 60.0)::float setup_real,
+      (sum(${segTrabajados("r")}) filter (where r.tipo = 'ejecucion') / 60.0 / nullif(sum(coalesce(r.piezas_ok, 0) + coalesce(r.piezas_rechazadas, 0)) filter (where r.tipo = 'ejecucion'), 0))::float unidad_real,
       count(*) filter (where r.tipo = 'ejecucion')::int n
     from registro_operacion r
     join operacion o on o.id = r.operacion_id
@@ -204,8 +206,8 @@ export async function getTiempos(ex: Pick<typeof db, "execute"> = db) {
   // Setup sobre horas totales, por centro (el diagnóstico de la empresa lo marca como problema).
   const porCentro = await ex.execute<{ centro: string; setup: number; total: number }>(sql`
     select coalesce(c.nombre, 'Sin centro') centro,
-      (coalesce(sum(r.duracion_seg) filter (where r.tipo = 'setup'), 0) / 3600.0)::float setup,
-      (coalesce(sum(r.duracion_seg), 0) / 3600.0)::float total
+      (coalesce(sum(${segTrabajados("r")}) filter (where r.tipo = 'setup'), 0) / 3600.0)::float setup,
+      (coalesce(sum(${segTrabajados("r")}), 0) / 3600.0)::float total
     from registro_operacion r
     join operacion o on o.id = r.operacion_id
     join proceso pr on pr.id = o.proceso_id
@@ -241,7 +243,7 @@ export async function getParadasYRechazos(f: FiltroPeriodo) {
       .innerJoin(operacion, eq(operacion.id, registroOperacion.operacionId))
       .innerJoin(proceso, eq(proceso.id, operacion.procesoId))
       .innerJoin(tipoParada, eq(tipoParada.id, parada.tipoParadaId))
-      .where(and(...condReg.filter((c) => c !== condReg[0]), ...(desdeTs ? [gte(parada.inicio, desdeTs)] : [])))
+      .where(and(ne(parada.tipoParadaId, FIN_DEL_DIA), ...condReg.filter((c) => c !== condReg[0]), ...(desdeTs ? [gte(parada.inicio, desdeTs)] : [])))
       .groupBy(tipoParada.nombre)
       .orderBy(sql`3 desc`),
     db

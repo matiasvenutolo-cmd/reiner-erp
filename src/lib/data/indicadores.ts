@@ -4,9 +4,12 @@
  * fabricación: tiempos transcurridos, paradas, errores, setups, etc").
  * Sólo lectura — agrega lo que ya se viene cargando en /taller desde
  * Fase 1 (registro_operacion, parada), nada nuevo que registrar.
+ * Las horas de setup y fabricación son trabajadas: las paradas van aparte (16/12).
  */
-import { and, eq, desc, sql, isNotNull } from "drizzle-orm";
+import { and, eq, desc, sql, isNotNull, ne } from "drizzle-orm";
 import { db } from "@/lib/db/client";
+import { segTrabajados } from "./seg-trabajados";
+import { FIN_DEL_DIA } from "@/lib/tiempos";
 import { registroOperacion, parada, tipoParada, usuario, otPieza, proceso, operacion } from "@/lib/db/schema";
 
 export type ResumenIndicadores = {
@@ -26,7 +29,7 @@ export async function getResumenIndicadores(): Promise<ResumenIndicadores> {
     db
       .select({
         tipo: registroOperacion.tipo,
-        totalSeg: sql<number>`coalesce(sum(${registroOperacion.duracionSeg}),0)`.mapWith(Number),
+        totalSeg: sql<number>`coalesce(sum(${segTrabajados()}),0)`.mapWith(Number),
       })
       .from(registroOperacion)
       .where(isNotNull(registroOperacion.fin))
@@ -50,7 +53,7 @@ export async function getResumenIndicadores(): Promise<ResumenIndicadores> {
         totalSeg: sql<number>`coalesce(sum(${parada.duracionSeg}),0)`.mapWith(Number),
       })
       .from(parada)
-      .where(isNotNull(parada.fin)),
+      .where(and(isNotNull(parada.fin), ne(parada.tipoParadaId, FIN_DEL_DIA))),
   ]);
 
   const segPorTipo = new Map(tiempos.map((t) => [t.tipo, t.totalSeg]));
@@ -80,7 +83,7 @@ export async function getParadasPorTipo(): Promise<ParadaPorTipo[]> {
     })
     .from(parada)
     .innerJoin(tipoParada, eq(tipoParada.id, parada.tipoParadaId))
-    .where(isNotNull(parada.fin))
+    .where(and(isNotNull(parada.fin), ne(parada.tipoParadaId, FIN_DEL_DIA)))
     .groupBy(parada.tipoParadaId, tipoParada.nombre)
     .orderBy(desc(sql`sum(${parada.duracionSeg})`));
   return rows.map((r) => ({ tipoParadaId: r.tipoParadaId, nombre: r.nombre, cantidad: r.cantidad, horas: r.totalSeg / 3600 }));
@@ -94,7 +97,7 @@ export async function getTiempoPorOperario(): Promise<TiempoPorOperario[]> {
       usuarioId: registroOperacion.usuarioId,
       nombre: usuario.nombre,
       tipo: registroOperacion.tipo,
-      totalSeg: sql<number>`coalesce(sum(${registroOperacion.duracionSeg}),0)`.mapWith(Number),
+      totalSeg: sql<number>`coalesce(sum(${segTrabajados()}),0)`.mapWith(Number),
     })
     .from(registroOperacion)
     .innerJoin(usuario, eq(usuario.id, registroOperacion.usuarioId))
@@ -120,7 +123,7 @@ export async function getTiempoPorProceso(): Promise<TiempoPorProceso[]> {
       procesoId: proceso.id,
       nombre: proceso.nombre,
       tipo: registroOperacion.tipo,
-      totalSeg: sql<number>`coalesce(sum(${registroOperacion.duracionSeg}),0)`.mapWith(Number),
+      totalSeg: sql<number>`coalesce(sum(${segTrabajados()}),0)`.mapWith(Number),
       observaciones: sql<number>`count(*)`.mapWith(Number),
     })
     .from(registroOperacion)

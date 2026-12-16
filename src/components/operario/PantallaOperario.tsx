@@ -2,7 +2,7 @@ import Link from "next/link";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { tipoParada } from "@/lib/db/schema";
-import { getOperacionesAbiertas, getParadaAbierta, getCantidadesOperacion } from "@/lib/data/ejecucion";
+import { getOperacionesAbiertas, getParadaAbierta, getSegundosParados, getCantidadesOperacion } from "@/lib/data/ejecucion";
 import { getColaOperario, getDetalleTarea, getTareaDePieza, getNombreDeRegistro, getSetupPendienteDe, getProximasDe, HORAS_OPERARIO_DIA, type EstadoProxima } from "@/lib/data/operario";
 import { Icono } from "@/components/ui/Icono";
 import { capitalizar, fechaCorta, horas, numero, plural } from "@/lib/formato";
@@ -44,17 +44,19 @@ export async function PantallaOperario({
   // Lo que está haciendo (en curso, o parada) tiene prioridad sobre todo.
   // Comentarios 03/12: si lo único abierto está pausado (se rompió una herramienta, falta algo), la tablet ofrece la
   // siguiente tarea de la cola; la pausada queda abajo, en "En pausa", para retomarla.
-  const abierta = otPiezaId ? abiertas.find((a) => a.otPiezaId === otPiezaId) : (abiertas.find((a) => !a.pausada) ?? null);
+  // 16/12: salvo la que dejó con "Fin del día", que es la primera que ve al volver.
+  const abierta = otPiezaId ? abiertas.find((a) => a.otPiezaId === otPiezaId) : (abiertas.find((a) => !a.pausada) ?? abiertas.find((a) => a.finDelDia) ?? null);
   let actual: Tarea | null = null;
   let contenido: React.ReactNode = null;
   if (abierta) {
     actual = await getTareaDePieza(abierta.otPiezaId, abierta.operacionId);
-    const [detalle, parada, cantidades, tiposBarra, barrasUsadas] = await Promise.all([
+    const [detalle, parada, cantidades, tiposBarra, barrasUsadas, parado] = await Promise.all([
       actual ? getDetalleTarea(actual) : null,
       getParadaAbierta(abierta.id),
       getCantidadesOperacion(abierta.otPiezaId, abierta.operacionId, abierta.id),
       getTiposBarra(),
       getBarrasUsadasEn(abierta.otPiezaId),
+      getSegundosParados(abierta.id),
     ]);
     // Barras por metro (15/12): primero las del material de la pieza; si no coincide ninguna, van todas igual.
     const pide = aleacion(detalle?.material);
@@ -69,8 +71,8 @@ export async function PantallaOperario({
       contenido = (
         <TarjetaPlanta tarea={actual} detalle={detalle} hoy={hoy} cantidad={cantidadAhora} campos={campos}>
           <BotonesEnCurso
-            registro={{ id: abierta.id, tipo: abierta.tipo, inicio: abierta.inicio, otPiezaId: abierta.otPiezaId, operacionId: abierta.operacionId }}
-            parada={parada ? { inicio: parada.inicio, motivo: motivoParada } : null}
+            registro={{ id: abierta.id, tipo: abierta.tipo, cuentaDesde: new Date(abierta.inicio.getTime() + parado * 1000), otPiezaId: abierta.otPiezaId, operacionId: abierta.operacionId }}
+            parada={parada ? { inicio: parada.inicio, motivo: motivoParada, finDelDia: abierta.finDelDia } : null}
             tarea={actual}
             detalle={detalle}
             disponibles={cantidadAhora}
