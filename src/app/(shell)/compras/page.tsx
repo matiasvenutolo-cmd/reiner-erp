@@ -3,6 +3,7 @@ import { listarSolicitudes, getNecesidadesProduccion, type SolicitudDetalle, typ
 import { tomarNecesidadAction } from "@/app/actions/gestion-compras";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Aviso } from "@/components/ui/Aviso";
+import { AvisoBarras } from "@/components/barras/AvisoBarras";
 import { EstadoCompra, OrigenCompra, ImporteDoble, CantidadCompra, LinkCompra, PestanasCompras } from "@/components/compras/Partes";
 import { formatearFecha, formatearImporte } from "@/lib/formato";
 import { hoyISO } from "@/lib/fecha";
@@ -48,6 +49,7 @@ export default async function ComprasPage({ searchParams }: { searchParams: Prom
 
       {ok && <Aviso tipo="ok">{ok}</Aviso>}
       {error && <Aviso tipo="error">{error}</Aviso>}
+      <AvisoBarras para="compras" />
 
       {/* El circuito de un vistazo: cuánto hay en cada paso, y un salto a cada sección. */}
       <ol className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 mb-8">

@@ -4,8 +4,8 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Aviso } from "@/components/ui/Aviso";
 
 /** Compra general: algo que no sale de una orden de trabajo (insumos, herramientas…). Sigue el mismo circuito. */
-export default async function NuevaCompraPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  const { error } = await searchParams;
+export default async function NuevaCompraPage({ searchParams }: { searchParams: Promise<{ error?: string; descripcion?: string; unidad?: string }> }) {
+  const { error, descripcion, unidad } = await searchParams;
   return (
     <div className="max-w-2xl">
       <PageHeader
@@ -17,7 +17,7 @@ export default async function NuevaCompraPage({ searchParams }: { searchParams: 
       <form action={crearCompraGeneralAction} className="tarjeta p-5 space-y-4">
         <label className="block">
           <span className="etiqueta">Qué hay que comprar *</span>
-          <input name="descripcion" required autoFocus placeholder="ej. Insertos de torneado CNMG 120408" className="input" />
+          <input name="descripcion" defaultValue={descripcion} required autoFocus placeholder="ej. Insertos de torneado CNMG 120408" className="input" />
         </label>
         <div className="grid grid-cols-2 gap-3">
           <label className="block">
@@ -26,7 +26,7 @@ export default async function NuevaCompraPage({ searchParams }: { searchParams: 
           </label>
           <label className="block">
             <span className="etiqueta">Unidad</span>
-            <input name="unidad" placeholder="u., kg, m, cajas…" className="input" />
+            <input name="unidad" defaultValue={unidad} placeholder="u., kg, m, cajas…" className="input" />
           </label>
         </div>
         <label className="block">

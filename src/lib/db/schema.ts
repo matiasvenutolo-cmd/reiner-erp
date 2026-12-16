@@ -1070,6 +1070,58 @@ export const articuloStock = pgTable("articulo_stock", {
 });
 
 /**
+ * Barras redondas por metro (comentarios 11/12 y 15/12). El tipo es material + diámetro (SAE 1045 Ø25,4), con su punto
+ * de reorden en metros y el largo desde el cual un sobrante ya es recorte (25 mm, editable en cada uno).
+ */
+export const barraTipo = pgTable(
+  "barra_tipo",
+  {
+    id: id(),
+    material: text("material").notNull(),
+    diametroMm: numeric("diametro_mm", { precision: 6, scale: 2, mode: "number" }).notNull(),
+    recorteMinMm: integer("recorte_min_mm").notNull().default(25),
+    puntoReordenM: numeric("punto_reorden_m", { precision: 8, scale: 2, mode: "number" }).notNull().default(0),
+    archivado: boolean("archivado").notNull().default(false),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [unique().on(t.material, t.diametroMm)],
+);
+export type BarraTipo = typeof barraTipo.$inferSelect;
+
+/** Una barra física, con su código (B0001…) para marcarla y su largo de hoy en milímetros. */
+export const barra = pgTable("barra", {
+  id: id(),
+  codigo: text("codigo").notNull().unique(),
+  tipoId: text("tipo_id")
+    .notNull()
+    .references(() => barraTipo.id),
+  largoInicialMm: integer("largo_inicial_mm").notNull(),
+  largoMm: integer("largo_mm").notNull(),
+  estado: text("estado").notNull().default("disponible"), // disponible | agotada | scrap
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+export type Barra = typeof barra.$inferSelect;
+
+/** Cada cosa que le pasó a una barra: alta, corte (con la pieza para la que se usó), scrap o corrección de largo. */
+export const barraMovimiento = pgTable("barra_movimiento", {
+  id: id(),
+  barraId: text("barra_id")
+    .notNull()
+    .references(() => barra.id, { onDelete: "cascade" }),
+  tipo: text("tipo").notNull(), // alta | corte | scrap | correccion
+  largoAntesMm: integer("largo_antes_mm").notNull(),
+  largoDespuesMm: integer("largo_despues_mm").notNull(),
+  /** Lo que se tiró (recorte o scrap), si se midió. */
+  descarteMm: integer("descarte_mm"),
+  // Si la orden se elimina, la barra se usó igual: queda el movimiento sin la pieza.
+  otPiezaId: text("ot_pieza_id").references(() => otPieza.id, { onDelete: "set null" }),
+  usuarioId: text("usuario_id")
+    .notNull()
+    .references(() => usuario.id),
+  fecha: timestamp("fecha").notNull().defaultNow(),
+});
+
+/**
  * Conjunto terminado en stock (tanda 2, 05/11): entra con el control de armado OK de un conjunto de una orden; sus
  * piezas salen del stock de piezas. Queda reservado para la orden (o libre, si la orden era para stock).
  */

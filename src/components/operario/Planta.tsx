@@ -3,7 +3,7 @@
 import { useEffect, useState, useSyncExternalStore, useTransition } from "react";
 import { Icono } from "@/components/ui/Icono";
 import {
-  empezarAction, terminarSetupAction, pararAction, seguirAction, terminarAction, deshacerTerminarAction, noPuedoAction, avisarAction, adelantarAction,
+  empezarAction, terminarSetupAction, pararAction, seguirAction, terminarAction, deshacerTerminarAction, noPuedoAction, avisarAction, adelantarAction, usarBarraAction,
 } from "@/app/actions/operario";
 
 /**
@@ -21,6 +21,7 @@ const ACCIONES = {
   noPuedo: noPuedoAction,
   avisar: avisarAction,
   adelantar: adelantarAction,
+  usarBarra: usarBarraAction,
 } as const;
 export type AccionPlanta = keyof typeof ACCIONES;
 
@@ -257,6 +258,84 @@ export function Listo({ registroId, terminada, campos }: { registroId: string; t
           <Icono nombre="deshacer" className="w-5 h-5" /> Deshacer ({restan})
         </button>
       </FormPlanta>
+    </div>
+  );
+}
+
+// ── Barras por metro (15/12): qué barra usó y cuánto quedó ──
+
+export type BarrasParaUsar = { id: string; nombre: string; delMaterial: boolean; barras: { id: string; codigo: string; largoMm: number }[] }[];
+
+const mm = (n: number) => `${n.toLocaleString("es-AR")} mm`;
+
+/** "Usé una barra" → material y diámetro → barra → cuánto quedó (o a scrap). */
+export function UsarBarra({ campos, tipos, pide }: { campos: Record<string, string>; tipos: BarrasParaUsar; pide: string | null }) {
+  const [abierto, setAbierto] = useState(false);
+  const [tipoId, setTipoId] = useState<string | null>(null);
+  const [barraId, setBarraId] = useState<string | null>(null);
+  const [queda, setQueda] = useState("");
+  const cerrar = () => {
+    setAbierto(false);
+    setTipoId(null);
+    setBarraId(null);
+    setQueda("");
+  };
+  if (!abierto)
+    return (
+      <button type="button" onClick={() => setAbierto(true)} className="btn-secundario w-full">
+        Usé una barra
+      </button>
+    );
+  const tipo = tipos.find((t) => t.id === tipoId);
+  const barra = tipo?.barras.find((b) => b.id === barraId);
+  const quedaNum = queda === "" ? null : Number(queda);
+  const valido = barra != null && quedaNum != null && Number.isInteger(quedaNum) && quedaNum >= 0 && quedaNum < barra.largoMm;
+  return (
+    <div className="rounded-xl border-2 border-border p-3 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="font-semibold">{!tipo ? "¿Qué barra usaste?" : !barra ? `${tipo.nombre}: ¿cuál?` : `Barra ${barra.codigo} · ${tipo.nombre}`}</div>
+        <button type="button" onClick={cerrar} className="btn-texto">
+          <Icono nombre="cerrar" className="w-5 h-5" /> Cancelar
+        </button>
+      </div>
+      {!tipo && (
+        <div className="grid grid-cols-2 gap-3">
+          {tipos.map((t) => (
+            <button key={t.id} type="button" onClick={() => setTipoId(t.id)} className={`btn-secundario min-h-14 whitespace-normal text-base ${t.delMaterial ? "border-accent" : ""}`}>
+              {t.nombre}
+            </button>
+          ))}
+        </div>
+      )}
+      {tipo && pide && !tipo.delMaterial && <div className="rounded-xl bg-naranja-tenue border border-naranja-borde px-3 py-2 text-[15px] font-semibold text-naranja-fg">Ojo: esta pieza pide {pide}.</div>}
+      {tipo && !barra && (
+        <div className="grid grid-cols-2 gap-3">
+          {tipo.barras.map((b) => (
+            <button key={b.id} type="button" onClick={() => setBarraId(b.id)} className="btn-secundario min-h-14 flex-col text-base">
+              <span className="font-mono font-bold">{b.codigo}</span>
+              <span className="text-[15px] font-normal">{mm(b.largoMm)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {barra && (
+        <FormPlanta accion="usarBarra" campos={{ ...campos, barraId: barra.id, vistoMm: String(barra.largoMm) }} className="space-y-3">
+          <label className="block">
+            <span className="text-[15px] text-foreground-muted">Tenía {mm(barra.largoMm)}. ¿Cuánto quedó, en milímetros?</span>
+            <input name="quedaMm" type="number" inputMode="numeric" min={0} value={queda} onChange={(e) => setQueda(e.target.value)} className="input text-2xl font-bold tabular-nums mt-1" />
+          </label>
+          <p className="text-[15px]" aria-live="polite">
+            {queda === "" ? "Si se terminó, poné 0." : valido ? `Usaste ${mm(barra.largoMm - quedaNum!)}.` : `Tiene que ser menos de ${mm(barra.largoMm)}.`}
+          </p>
+          <button disabled={!valido} className="btn w-full text-lg">
+            Guardar
+          </button>
+          {/* Lo que quedó no sirve: sale del stock. El largo, si lo midió, queda como descarte. */}
+          <button name="scrap" value="1" className="btn-secundario w-full">
+            Lo que quedó no sirve: a scrap
+          </button>
+        </FormPlanta>
+      )}
     </div>
   );
 }

@@ -7,7 +7,9 @@ import { getColaOperario, getDetalleTarea, getTareaDePieza, getNombreDeRegistro,
 import { Icono } from "@/components/ui/Icono";
 import { capitalizar, fechaCorta, horas, numero, plural } from "@/lib/formato";
 import { TarjetaPlanta, BotonesPorEmpezar, BotonesEnCurso } from "./Flujo";
-import { ConexionPlanta, FormPlanta, Listo, Motivos } from "./Planta";
+import { ConexionPlanta, FormPlanta, Listo, Motivos, UsarBarra } from "./Planta";
+import { getBarrasUsadasEn, getTiposBarra } from "@/lib/data/barras";
+import { aleacion, enMm, nombreBarra } from "@/lib/barra-texto";
 import type { Tarea } from "@/lib/planning/motor";
 
 const ESTADO_PROXIMA: Record<EstadoProxima, { label: string; chip: string; borde: string }> = {
@@ -47,11 +49,19 @@ export async function PantallaOperario({
   let contenido: React.ReactNode = null;
   if (abierta) {
     actual = await getTareaDePieza(abierta.otPiezaId, abierta.operacionId);
-    const [detalle, parada, cantidades] = await Promise.all([
+    const [detalle, parada, cantidades, tiposBarra, barrasUsadas] = await Promise.all([
       actual ? getDetalleTarea(actual) : null,
       getParadaAbierta(abierta.id),
       getCantidadesOperacion(abierta.otPiezaId, abierta.operacionId, abierta.id),
+      getTiposBarra(),
+      getBarrasUsadasEn(abierta.otPiezaId),
     ]);
+    // Barras por metro (15/12): primero las del material de la pieza; si no coincide ninguna, van todas igual.
+    const pide = aleacion(detalle?.material);
+    const barras = tiposBarra
+      .filter((t) => t.barras.length)
+      .map((t) => ({ id: t.id, nombre: nombreBarra(t), delMaterial: !!pide && aleacion(t.material) === pide, barras: t.barras.map((b) => ({ id: b.id, codigo: b.codigo, largoMm: b.largoMm })) }))
+      .sort((a, b) => Number(b.delMaterial) - Number(a.delMaterial));
     const motivoParada = parada ? ((await db.select({ n: tipoParada.nombre }).from(tipoParada).where(eq(tipoParada.id, parada.tipoParadaId)))[0]?.n ?? "") : "";
     // Con lotes, lo que se hace (y se precarga al terminar) es el lote, no todo el paso.
     const cantidadAhora = actual?.lote ? Math.min(cantidades.disponibles, actual.cantidad) : cantidades.disponibles;
@@ -66,6 +76,13 @@ export async function PantallaOperario({
             disponibles={cantidadAhora}
             campos={campos}
           />
+          {barrasUsadas.length > 0 && (
+            <p className="text-[15px] text-foreground-muted">
+              Barras usadas en esta pieza: {barrasUsadas.map((m) => `${m.codigo} (${m.tipo === "scrap" && m.descarte == null ? "a scrap" : enMm(m.antes - m.despues - (m.descarte ?? 0))})`).join(", ")}
+            </p>
+          )}
+          {/* La clave cambia al registrar una barra: el panel se cierra solo y queda listo para la siguiente. */}
+          {barras.length > 0 && <UsarBarra key={barrasUsadas.length} campos={{ ...campos, otPiezaId: abierta.otPiezaId }} tipos={barras} pide={pide && detalle.material} />}
         </TarjetaPlanta>
       );
   } else {

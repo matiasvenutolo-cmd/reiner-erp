@@ -17,6 +17,7 @@ import { db } from "@/lib/db/client";
 import { avisoPlanta, usuario, otPieza, pieza } from "@/lib/db/schema";
 import { resolverAvisoAction } from "@/app/actions/operario";
 import { AvisosRuta } from "@/components/orden/AvisosRuta";
+import { AvisoBarras } from "@/components/barras/AvisoBarras";
 import { getAvisosReorden, sugeridoReponer } from "@/lib/data/stock";
 import { codigoConVariante } from "@/lib/variante";
 
@@ -197,6 +198,7 @@ async function Contenido({ sp }: { sp: Params }) {
       <AvisosPlanta />
       <AvisosRuta volver="/gestion" />
       <AvisoReorden />
+      <AvisoBarras para="produccion" />
       <OrdenesEnCurso ordenes={enCurso} hoy={hoy} />
       {paraEnviar.length > 0 && <ParaEnviar filas={paraEnviar} />}
       <FiltrosGestion centros={centros} operarios={operarios} ordenes={ordenes} />

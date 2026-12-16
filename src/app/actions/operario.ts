@@ -7,6 +7,7 @@ import { db } from "@/lib/db/client";
 import { tareaBloqueo, tareaAdelanto, avisoPlanta, otPieza, otConjunto, proyectoEvento, usuario, pieza } from "@/lib/db/schema";
 import { getUsuarioDePlanta } from "@/lib/session";
 import { iniciarOperacion, pausarOperacion, reanudarOperacion, finalizarOperacion, esUltimaOperacion, deshacerFinalizar } from "@/lib/data/ejecucion";
+import { usarBarra } from "@/lib/data/barras";
 import { MOTIVO_BLOQUEO } from "@/lib/planning/datos";
 
 /**
@@ -104,6 +105,16 @@ export async function deshacerTerminarAction(fd: FormData) {
   await correr(fd, async (u) => {
     await deshacerFinalizar(t(fd, "registroId"), u);
     return "Listo, se deshizo: la tarea sigue en curso.";
+  });
+}
+
+/** Barras por metro (15/12): el operario eligió la barra que usó y cargó cuánto quedó, o la mandó a scrap. */
+export async function usarBarraAction(fd: FormData) {
+  await correr(fd, async (u) => {
+    const queda = t(fd, "quedaMm");
+    const texto = await usarBarra({ barraId: t(fd, "barraId"), vistoMm: Number(t(fd, "vistoMm")), quedaMm: queda === "" ? null : Number(queda), scrap: t(fd, "scrap") === "1", otPiezaId: t(fd, "otPiezaId") || null, usuarioId: u });
+    for (const r of ["/stock/materia-prima", "/gestion", "/compras"]) revalidatePath(r);
+    return texto;
   });
 }
 

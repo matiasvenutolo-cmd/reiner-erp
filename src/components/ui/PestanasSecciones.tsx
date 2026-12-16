@@ -13,7 +13,7 @@ import { Pestanas } from "./Pestanas";
 export async function PestanasStock({ actual }: { actual: string }) {
   const [c] = await db.execute<{ mp: number; insumos: number; terminados: number }>(sql`
     select
-      (select count(*) from articulo_stock where tipo = 'materia_prima' and cantidad > 0)::int mp,
+      ((select count(*) from articulo_stock where tipo = 'materia_prima' and cantidad > 0) + (select count(*) from barra where estado = 'disponible'))::int mp,
       (select count(*) from articulo_stock where tipo = 'consumible')::int
         + (select count(*) from stock_pieza s join pieza p on p.id = s.pieza_id where s.cantidad_disponible > 0 and (p.tipo = 'comprada' or p.clase <> 'fabricada'))::int insumos,
       (select count(*) from stock_pieza s join pieza p on p.id = s.pieza_id where s.cantidad_disponible > 0 and p.tipo = 'fabricada' and p.clase = 'fabricada')::int
