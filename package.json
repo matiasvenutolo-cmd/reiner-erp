@@ -11,7 +11,7 @@
     "db:push": "drizzle-kit push",
     "db:seed": "tsx scripts/seed-db.ts",
     "db:migrate-excel": "tsx scripts/migrate-excel.ts",
-    "test": "node --import tsx --test src/lib/planning/*.test.ts"
+    "test": "node --import tsx --test src/lib/planning/*.test.ts src/lib/servicio/*.test.ts"
   },
   "dependencies": {
     "@vercel/blob": "^2.8.0",

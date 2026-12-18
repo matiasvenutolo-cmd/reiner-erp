@@ -32,6 +32,10 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // Servicio técnico (18/12): el informe compartido con el laboratorio se abre sin usuario; la página
+  // valida la firma del link y sólo muestra informes cerrados.
+  if (pathname.startsWith("/informe-servicio/")) return NextResponse.next();
+
   if (!sesion) {
     return NextResponse.redirect(new URL("/login", request.url));
   }

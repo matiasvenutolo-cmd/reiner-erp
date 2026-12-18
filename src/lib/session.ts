@@ -57,7 +57,8 @@ export const getUsuarioActual = cache(async (): Promise<Usuario> => {
  */
 export async function getUsuarioDePlanta(): Promise<Usuario> {
   const usuario = await getUsuarioActual();
-  if (usuario.rol === "compras") throw new Error("No autorizado.");
+  // Servicio técnico (18/12) tampoco toca planta: sólo su módulo.
+  if (usuario.rol === "compras" || usuario.rol === "servicio_tecnico") throw new Error("No autorizado.");
   return usuario;
 }
 
@@ -67,7 +68,7 @@ export async function getUsuarioDePlanta(): Promise<Usuario> {
  */
 export async function getUsuarioDeTercerizados(): Promise<Usuario> {
   const usuario = await getUsuarioActual();
-  if (usuario.rol === "operario") throw new Error("No autorizado.");
+  if (usuario.rol === "operario" || usuario.rol === "servicio_tecnico") throw new Error("No autorizado.");
   return usuario;
 }
 
@@ -78,5 +79,12 @@ export async function getUsuarioDeTercerizados(): Promise<Usuario> {
 export async function getUsuarioDeCompras(): Promise<Usuario> {
   const usuario = await getUsuarioActual();
   if (!["compras", "direccion", "ingenieria"].includes(usuario.rol)) throw new Error("No autorizado.");
+  return usuario;
+}
+
+/** Servicio técnico (18/12): el técnico, dirección e ingeniería cargan y editan. */
+export async function getUsuarioDeServicio(): Promise<Usuario> {
+  const usuario = await getUsuarioActual();
+  if (!["servicio_tecnico", "direccion", "ingenieria"].includes(usuario.rol)) throw new Error("No autorizado.");
   return usuario;
 }

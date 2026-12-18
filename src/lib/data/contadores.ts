@@ -4,6 +4,7 @@ import { db } from "@/lib/db/client";
 import { avisoPlanta, pieza, configuracion, centroTrabajo, proceso } from "@/lib/db/schema";
 import { getPlan } from "@/lib/planning/datos";
 import { lunesDe, sumarHabiles } from "@/lib/planning/calendario";
+import { contarMaquinasEnRiesgo } from "@/lib/data/servicio";
 
 /**
  * Números del menú (mejoras de usabilidad §1.1): sólo cuando hay algo que
@@ -15,7 +16,10 @@ export const getContadoresMenu = unstable_cache(
     const { resultado: r, entrada } = await getPlan();
     const viernes = sumarHabiles(lunesDe(entrada.hoy), 4, entrada.calendario);
     const pendientes = await contarConfiguracionPendiente();
+    // Servicio técnico (18/12): máquinas en Crítica o Comprometida. Si la tabla todavía no existe, no frena el menú.
+    const enRiesgo = await contarMaquinasEnRiesgo().catch(() => 0);
     return {
+      "/servicio-tecnico": enRiesgo,
       "/pedir": r.compras.filter((c) => !c.pedido && c.pedirAntes <= viernes).length,
       "/liberacion": r.tandas.reduce((s, t) => s + t.otPiezaIds.length, 0),
       "/tercerizados": r.tareas.filter((t) => t.tipo === "tercerizado" && t.estado === "lista").length,

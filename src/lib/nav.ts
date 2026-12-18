@@ -13,6 +13,7 @@ export const HOME_POR_ROL: Record<Usuario["rol"], string> = {
   ingenieria: "/maestros",
   direccion: "/indicadores",
   compras: "/compras",
+  servicio_tecnico: "/servicio-tecnico",
 };
 
 /** Áreas del menú que cada perfil ve abiertas; las demás quedan colapsadas (se abren con un toque). */
@@ -22,6 +23,7 @@ export const AREAS_DEL_ROL: Record<Usuario["rol"], GrupoNav[]> = {
   ingenieria: ["produccion", "admin"],
   direccion: ["produccion"],
   compras: ["stock", "produccion"],
+  servicio_tecnico: ["servicio"],
 };
 
 export const ROL_LABEL: Record<Usuario["rol"], string> = {
@@ -30,9 +32,10 @@ export const ROL_LABEL: Record<Usuario["rol"], string> = {
   ingenieria: "Ingeniería",
   direccion: "Dirección",
   compras: "Compras",
+  servicio_tecnico: "Servicio técnico",
 };
 
-export type GrupoNav = "produccion" | "taller" | "compras" | "stock" | "ingenieria" | "admin";
+export type GrupoNav = "produccion" | "taller" | "compras" | "stock" | "ingenieria" | "servicio" | "admin";
 
 // Mejoras 22/11: tres grandes áreas (Gestión de producción, Gestión de stocks e Ingeniería) y después Admin.
 export const GRUPO_LABEL: Record<GrupoNav, string> = {
@@ -41,6 +44,7 @@ export const GRUPO_LABEL: Record<GrupoNav, string> = {
   compras: "Compras",
   stock: "Gestión de stocks",
   ingenieria: "Ingeniería",
+  servicio: "Servicio técnico",
   admin: "Admin",
 };
 
@@ -58,6 +62,8 @@ type NavEntry = ItemNav & {
 
 const STAFF: Usuario["rol"][] = ["direccion", "ingenieria", "taller"];
 const COMPRAS: Usuario["rol"][] = ["compras"];
+/** Servicio técnico (18/12): lo cargan el técnico, dirección e ingeniería (Adrián y Julián lo prueban). */
+const SERVICIO: Usuario["rol"][] = ["servicio_tecnico", "direccion", "ingenieria"];
 
 /**
  * Estructura de navegación única. Un solo array gobierna menú y permisos: el
@@ -101,6 +107,13 @@ const NAV_ITEMS: NavEntry[] = [
   // Mejoras 22/11 — Ingeniería: una entrada; adentro, piezas y hojas de ruta y la grilla de tiempos (con el
   // importar desde Excel como botón de la grilla).
 
+
+  // Servicio técnico (18/12): tablero con alertas, parque instalado en los clientes e informes desde la tablet.
+  { href: "/servicio-tecnico", label: "Tablero", roles: SERVICIO, grupo: "servicio", ayuda: "Qué máquina está comprometida, qué servicio vence y qué hay que seguir" },
+  { href: "/servicio-tecnico/maquinas", label: "Parque instalado", roles: SERVICIO, grupo: "servicio", ayuda: "Máquinas de cada cliente, su ficha y su historial" },
+  { href: "/servicio-tecnico/informes/nuevo", label: "Nuevo informe", roles: SERVICIO, grupo: "servicio" },
+  { href: "/servicio-tecnico/informes", label: "Informes", roles: SERVICIO, grupo: "servicio", enMenu: false, dentroDe: "/servicio-tecnico/maquinas" },
+  { href: "/servicio-tecnico/plantilla", label: "Plantilla de checklist", roles: SERVICIO, grupo: "servicio", enMenu: false, dentroDe: "/servicio-tecnico/maquinas" },
 
   { href: "/admin/calendario", label: "Calendario", roles: STAFF, grupo: "admin", ayuda: "Feriados, cierres y ausencias" },
   { href: "/usuarios", label: "Usuarios", roles: STAFF, grupo: "admin" },

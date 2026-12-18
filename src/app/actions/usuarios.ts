@@ -11,7 +11,7 @@ import {
 import type { Usuario } from "@/lib/db/schema";
 
 // "compras" (Fase 3.2): para dar de alta a Lucio con su perfil, el único acceso nuevo pedido por el cliente.
-const ROLES_VALIDOS: Usuario["rol"][] = ["operario", "taller", "ingenieria", "direccion", "compras"];
+const ROLES_VALIDOS: Usuario["rol"][] = ["operario", "taller", "ingenieria", "direccion", "compras", "servicio_tecnico"];
 
 /** Gestión de accesos (docs/05-backlog-release-2.md §5, §6): "operario" queda
  * afuera aunque proxy.ts ya lo bloquea por ruta — cada Server Action valida

@@ -15,7 +15,7 @@ function datos(formData: FormData): DatosProveedor {
 /** Mismo acceso que antes (ingeniería, dirección y taller) más el perfil Compras. */
 async function correr(fn: () => Promise<string | void>, volverA: (id?: string) => string) {
   const usuario = await getUsuarioActual();
-  if (usuario.rol === "operario") throw new Error("No autorizado.");
+  if (usuario.rol === "operario" || usuario.rol === "servicio_tecnico") throw new Error("No autorizado.");
   let error: string | null = null;
   let id: string | void = undefined;
   try {
@@ -49,7 +49,7 @@ export async function actualizarProveedorAction(formData: FormData) {
 /** Comentarios 03/12: quitar un proveedor (se borra si no tiene historia; si tiene, se archiva). */
 export async function quitarProveedorAction(formData: FormData) {
   const usuario = await getUsuarioActual();
-  if (usuario.rol === "operario") throw new Error("No autorizado.");
+  if (usuario.rol === "operario" || usuario.rol === "servicio_tecnico") throw new Error("No autorizado.");
   const id = String(formData.get("id") ?? "");
   let res: "borrado" | "archivado";
   try {

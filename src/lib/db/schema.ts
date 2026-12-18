@@ -41,6 +41,8 @@ export const rolUsuarioEnum = pgEnum("rol_usuario", [
   "direccion",
   // Fase 3.2: perfil de Compras (Lucio) — sólo el módulo de Compras y Proveedores.
   "compras",
+  // Servicio técnico (18/12): informes de servicio en los laboratorios de los clientes.
+  "servicio_tecnico",
 ]);
 
 export const tipoModeloEnum = pgEnum("tipo_modelo", ["RD", "PS"]);
@@ -1348,3 +1350,126 @@ export const colaTarea = pgTable(
   (t) => [unique().on(t.otPiezaId, t.operacionId)],
 );
 export type ColaTarea = typeof colaTarea.$inferSelect;
+
+// ── Servicio técnico (18/12) ─────────────────────────────────────────────
+// Parque instalado en los clientes, informes de servicio (formato PS 01 / F-ST-101) y pendientes por máquina.
+// El informe guarda su propia copia de los ítems con los que se armó: editar la plantilla no cambia los viejos.
+
+/** Máquina de un cliente que atiende servicio técnico. `ficha` = ficha DNI (ver src/lib/servicio/reglas.ts). */
+export const stMaquina = pgTable("st_maquina", {
+  id: id(),
+  clienteId: text("cliente_id")
+    .notNull()
+    .references(() => cliente.id),
+  /** ID de laboratorio (ej. R-1-2). Vacío = sin identificar. */
+  identificacion: text("identificacion").notNull().default(""),
+  numeroSerie: text("numero_serie").notNull().default(""),
+  /** Modelo como lo nombra el cliente (ej. "Riva con precompresión"). */
+  modeloTexto: text("modelo_texto").notNull().default(""),
+  fabricante: text("fabricante").notNull().default(""),
+  /** Si es de fabricación propia, el modelo de Maestros. */
+  modeloId: text("modelo_id").references(() => modelo.id),
+  planta: text("planta").notNull().default(""),
+  estado: text("estado").notNull().default("operativa"),
+  tieneDiagnostico: boolean("tiene_diagnostico").notNull().default(false),
+  /** Frecuencia contratada: mensual | trimestral | anual | "" (sin contrato). */
+  frecuencia: text("frecuencia").notNull().default(""),
+  ficha: jsonb("ficha").$type<Record<string, string>>().notNull().default({}),
+  notas: text("notas").notNull().default(""),
+  activa: boolean("activa").notNull().default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+export type StMaquina = typeof stMaquina.$inferSelect;
+
+/** Tipo de servicio y qué partes lleva (matriz de "Utilizacion de check list.xlsx"). */
+export const stTipoServicio = pgTable("st_tipo_servicio", {
+  codigo: text("codigo").primaryKey(),
+  nombre: text("nombre").notNull(),
+  descripcion: text("descripcion").notNull().default(""),
+  nivelMax: integer("nivel_max").notNull(),
+  partes: jsonb("partes").$type<string[]>().notNull(),
+  orden: integer("orden").notNull().default(0),
+  activo: boolean("activo").notNull().default(true),
+});
+
+/** Ítem de la plantilla maestra de checklist. */
+export const stItem = pgTable("st_item", {
+  id: text("id").primaryKey(),
+  seccion: text("seccion").notNull(),
+  grupo: text("grupo").notNull(),
+  nivel: integer("nivel").notNull(),
+  texto: text("texto").notNull(),
+  tipoRespuesta: text("tipo_respuesta").notNull(),
+  conjuntoCodigo: text("conjunto_codigo").notNull().default(""),
+  conjuntoNombre: text("conjunto_nombre").notNull().default(""),
+  condicion: text("condicion").notNull().default(""),
+  tolerancia: text("tolerancia").notNull().default(""),
+  orden: integer("orden").notNull(),
+  activo: boolean("activo").notNull().default(true),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+/** Informe de servicio. `datos` es el documento que se carga en la tablet (respuestas, textos, firmas, fotos). */
+export const stInforme = pgTable(
+  "st_informe",
+  {
+    id: id(),
+    /** NN-AA, o el número del talonario F-ST-101 en los correctivos viejos. */
+    numero: text("numero").notNull(),
+    anio: integer("anio"),
+    correlativo: integer("correlativo"),
+    maquinaId: text("maquina_id")
+      .notNull()
+      .references(() => stMaquina.id),
+    tipo: text("tipo")
+      .notNull()
+      .references(() => stTipoServicio.codigo),
+    fecha: date("fecha"),
+    tecnicoNombre: text("tecnico_nombre").notNull().default(""),
+    estadoMaquina: text("estado_maquina").notNull().default("operativa"),
+    /** borrador | cerrado */
+    estado: text("estado").notNull().default("borrador"),
+    partes: jsonb("partes").$type<string[]>().notNull(),
+    items: jsonb("items").$type<unknown[]>().notNull(),
+    ocultos: jsonb("ocultos").$type<unknown[]>().notNull().default([]),
+    datos: jsonb("datos").$type<Record<string, unknown>>().notNull().default({}),
+    /** Cargado desde el papel (resumen, sin checklist completo). */
+    historico: boolean("historico").notNull().default(false),
+    /** Sube con cada guardado: sirve para avisar si dos personas editan el mismo borrador. */
+    version: integer("version").notNull().default(1),
+    creadoPorId: text("creado_por_id"),
+    actualizadoPorId: text("actualizado_por_id"),
+    cerradoAt: timestamp("cerrado_at"),
+    cerradoPorId: text("cerrado_por_id"),
+    reaperturas: jsonb("reaperturas").$type<{ fecha: string; usuarioId: string; motivo: string }[]>().notNull().default([]),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [unique().on(t.anio, t.correlativo)],
+);
+export type StInforme = typeof stInforme.$inferSelect;
+
+/** Pendiente de una máquina: recomendación o hallazgo de un informe, o recordatorio con fecha. */
+export const stPendiente = pgTable("st_pendiente", {
+  id: id(),
+  maquinaId: text("maquina_id")
+    .notNull()
+    .references(() => stMaquina.id),
+  informeId: text("informe_id").references(() => stInforme.id),
+  /** recomendacion | hallazgo | recordatorio */
+  tipo: text("tipo").notNull(),
+  texto: text("texto").notNull(),
+  conjunto: text("conjunto").notNull().default(""),
+  /** urgente | proximo_servicio | anual | normal */
+  prioridad: text("prioridad").notNull().default("normal"),
+  fechaAviso: date("fecha_aviso"),
+  /** abierto | cerrado */
+  estado: text("estado").notNull().default("abierto"),
+  comentarioCierre: text("comentario_cierre"),
+  cerradoPorId: text("cerrado_por_id"),
+  cerradoAt: timestamp("cerrado_at"),
+  creadoPorId: text("creado_por_id"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+export type StPendiente = typeof stPendiente.$inferSelect;

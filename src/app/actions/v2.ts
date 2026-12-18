@@ -264,7 +264,7 @@ export async function pausarProyectoAction(fd: FormData) {
 /** Marca como pedidas varias líneas a un mismo proveedor, con la fecha que promete. */
 export async function marcarPedidoGrupoAction(fd: FormData) {
   const u = await getUsuarioActual();
-  if (u.rol === "operario") throw new Error("No autorizado.");
+  if (u.rol === "operario" || u.rol === "servicio_tecnico") throw new Error("No autorizado.");
   // Cada línea es "otPiezaId|cantidad"; una línea que suma el mismo material de varias piezas trae varias, separadas por coma.
   const lineas = fd.getAll("linea").map(String).filter(Boolean).flatMap((l) => l.split(","));
   const proveedorId = t(fd, "proveedorId") || null;
@@ -291,7 +291,7 @@ export async function marcarPedidoGrupoAction(fd: FormData) {
 /** Deshacer "Marcar pedido" en los segundos siguientes: borra sólo esos pedidos, si siguen sin recibir. */
 export async function deshacerPedidosAction(fd: FormData) {
   const u = await getUsuarioActual();
-  if (u.rol === "operario") throw new Error("No autorizado.");
+  if (u.rol === "operario" || u.rol === "servicio_tecnico") throw new Error("No autorizado.");
   const ids = t(fd, "ids").split(",").filter(Boolean);
   await correr("/pedir", async () => {
     if (ids.length) await db.delete(pedidoCompra).where(and(inArray(pedidoCompra.id, ids), sql`${pedidoCompra.recibidoAt} is null`, sql`${pedidoCompra.fechaPedido} > now() - interval '10 minutes'`));
@@ -302,7 +302,7 @@ export async function deshacerPedidosAction(fd: FormData) {
 /** "Confirmar Aceros SA como proveedor habitual" (§2.5): lo guarda para todos esos artículos de una vez. */
 export async function confirmarProveedorHabitualAction(fd: FormData) {
   const u = await getUsuarioActual();
-  if (u.rol === "operario") throw new Error("No autorizado.");
+  if (u.rol === "operario" || u.rol === "servicio_tecnico") throw new Error("No autorizado.");
   const proveedorId = t(fd, "proveedorId");
   const piezas = t(fd, "piezas").split(",").filter(Boolean);
   await correr("/pedir", async () => {
@@ -315,7 +315,7 @@ export async function confirmarProveedorHabitualAction(fd: FormData) {
 
 export async function recibirPedidoAction(fd: FormData) {
   const u = await getUsuarioActual();
-  if (u.rol === "operario") throw new Error("No autorizado.");
+  if (u.rol === "operario" || u.rol === "servicio_tecnico") throw new Error("No autorizado.");
   await correr("/pedir?vista=llegar", async () => {
     const resultado = t(fd, "controlResultado");
     if (resultado !== "ok" && resultado !== "no_ok") throw new Error("Indicá el control: OK o NO OK.");
@@ -597,7 +597,7 @@ export async function guardarArticuloPiezaAction(fd: FormData) {
 
 export async function guardarProveedorPlanAction(fd: FormData) {
   const u = await getUsuarioActual();
-  if (u.rol === "operario") throw new Error("No autorizado.");
+  if (u.rol === "operario" || u.rol === "servicio_tecnico") throw new Error("No autorizado.");
   const id = t(fd, "id");
   await correr(`/proveedores/${id}`, async () => {
     const estado = t(fd, "estadoProveedor") || "activo";
@@ -622,7 +622,7 @@ export async function guardarProveedorPlanAction(fd: FormData) {
 
 export async function agregarServicioAction(fd: FormData) {
   const u = await getUsuarioActual();
-  if (u.rol === "operario") throw new Error("No autorizado.");
+  if (u.rol === "operario" || u.rol === "servicio_tecnico") throw new Error("No autorizado.");
   await correr(t(fd, "volver") || "/tercerizados?vista=servicios", async () => {
     if (!t(fd, "proveedorId") || !t(fd, "procesoId")) throw new Error("Proveedor y proceso.");
     if (fd.has("habitual")) await db.update(proveedorServicio).set({ habitual: false }).where(eq(proveedorServicio.procesoId, t(fd, "procesoId")));
