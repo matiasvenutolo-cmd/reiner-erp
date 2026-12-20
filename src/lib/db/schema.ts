@@ -561,6 +561,11 @@ export const otMaquina = pgTable("ot_maquina", {
   /** Comentarios 03/12: la lista de partes (piezas, planos y revisiones) tal como quedó al cerrar la orden. */
   listaPartes: jsonb("lista_partes").$type<ParteCerrada[]>(),
   listaPartesAt: timestamp("lista_partes_at"),
+  /** Comentarios 20/12: lo que quiere dejar anotado quien cierra la orden; sale en la lista de partes impresa. */
+  observacionesCierre: text("observaciones_cierre"),
+  /** Comentarios 20/12: «Marcar como entregada» — fecha de entrega y quién la marcó (estado_proyecto = entregado). */
+  entregadaAt: date("entregada_at"),
+  entregadaPorId: text("entregada_por_id"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
   // v2 — proyecto: fecha de entrega comprometida, estado, prioridad, destino y marca de demo.

@@ -3,7 +3,7 @@
 import { revalidatePath } from "@/lib/revalidar";
 import { redirect } from "next/navigation";
 import { getUsuarioDePlanta } from "@/lib/session";
-import { registrarControlArmado } from "@/lib/data/armado";
+import { registrarControlArmado, guardarObservacionesCierre, marcarEntregada } from "@/lib/data/armado";
 
 export async function registrarControlArmadoAction(formData: FormData) {
   const usuario = await getUsuarioDePlanta();
@@ -33,4 +33,32 @@ export async function registrarControlArmadoAction(formData: FormData) {
   revalidatePath(`/proyectos/${otMaquinaId}`);
   revalidatePath("/proyectos");
   redirect(`/proyectos/${otMaquinaId}?ok=${encodeURIComponent(resultado === "ok" ? "Control final registrado: OK." : "Control final registrado: NO OK.")}`);
+}
+
+/** Comentarios 20/12 — observaciones del cierre: las carga quien cierra la orden (el jefe de planta). */
+export async function guardarObservacionesCierreAction(formData: FormData) {
+  const usuario = await getUsuarioDePlanta();
+  const otMaquinaId = String(formData.get("otMaquinaId") ?? "");
+  if (usuario.rol !== "taller") redirect(`/proyectos/${otMaquinaId}?error=${encodeURIComponent("Las observaciones del cierre las carga el jefe de planta.")}`);
+  await guardarObservacionesCierre(otMaquinaId, String(formData.get("observaciones") ?? ""));
+  revalidatePath(`/proyectos/${otMaquinaId}`);
+  redirect(`/proyectos/${otMaquinaId}?ok=${encodeURIComponent("Observaciones del cierre guardadas.")}`);
+}
+
+/** Comentarios 20/12 — «Marcar como entregada»: jefe de planta o dirección. */
+export async function marcarEntregadaAction(formData: FormData) {
+  const usuario = await getUsuarioDePlanta();
+  const otMaquinaId = String(formData.get("otMaquinaId") ?? "");
+  if (usuario.rol !== "taller" && usuario.rol !== "direccion") redirect(`/proyectos/${otMaquinaId}?error=${encodeURIComponent("La entrega la marca el jefe de planta o dirección.")}`);
+  let r: { conjuntos: number; piezas: number };
+  try {
+    r = await marcarEntregada(otMaquinaId, String(formData.get("fecha") ?? ""), usuario.id);
+  } catch (e) {
+    redirect(`/proyectos/${otMaquinaId}?error=${encodeURIComponent(e instanceof Error ? e.message : "No se pudo marcar la entrega.")}`);
+  }
+  revalidatePath(`/proyectos/${otMaquinaId}`);
+  revalidatePath("/proyectos");
+  revalidatePath("/stock", "layout");
+  const sale = [r.conjuntos ? `${r.conjuntos} ${r.conjuntos === 1 ? "conjunto" : "conjuntos"}` : "", r.piezas ? `${r.piezas} ${r.piezas === 1 ? "pieza" : "piezas"}` : ""].filter(Boolean).join(" y ");
+  redirect(`/proyectos/${otMaquinaId}?ok=${encodeURIComponent(`Orden entregada.${sale ? ` Salieron del stock ${sale}.` : ""}`)}`);
 }

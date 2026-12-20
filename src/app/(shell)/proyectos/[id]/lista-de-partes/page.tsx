@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { otMaquina, configuracion, cliente } from "@/lib/db/schema";
-import { armarListaPartes } from "@/lib/data/armado";
+import { armarListaPartes, getCierreOrden } from "@/lib/data/armado";
 import { urlDeAdjunto } from "@/lib/blob";
 import { ImprimirButton } from "@/components/ImprimirButton";
 import { capitalizar, numero } from "@/lib/formato";
@@ -28,7 +28,10 @@ export default async function ListaDePartesPage({ params }: { params: Promise<{ 
     .where(eq(otMaquina.id, id));
   if (!fila) notFound();
   const cerrada = fila.m.listaPartes && fila.m.listaPartesAt ? { partes: fila.m.listaPartes, at: fila.m.listaPartesAt } : null;
-  const partes = cerrada?.partes ?? (await armarListaPartes(id));
+  const [partes, cierre] = await Promise.all([cerrada?.partes ?? armarListaPartes(id), getCierreOrden(id)]);
+  // Comentarios 20/12: el resultado del cierre y las observaciones salen impresos con la lista.
+  const controles = cierre.conjuntos.flatMap((c) => c.controles.map((k) => ({ ...k, conjunto: cierre.esPieza ? "" : `${c.codigo} ${capitalizar(c.nombre)}` })));
+  const fechaHora = (d: Date) => d.toLocaleString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "America/Argentina/Buenos_Aires" });
   const grupos = new Map<string, typeof partes>();
   for (const p of partes) {
     const k = `${p.conjuntoCodigo}|${p.conjuntoNombre}`;
@@ -112,6 +115,30 @@ export default async function ListaDePartesPage({ params }: { params: Promise<{ 
             </section>
           );
         })}
+
+        {(controles.length > 0 || fila.m.observacionesCierre || fila.m.entregadaAt) && (
+          <section className="space-y-2 break-inside-avoid-page border-t border-border pt-3">
+            <h2 className="font-semibold">Cierre de la orden</h2>
+            {controles.length > 0 && (
+              <ul className="space-y-0.5">
+                {controles.map((k) => (
+                  <li key={k.id}>
+                    <b>{k.resultado === "ok" ? "OK" : "NO OK"}</b>
+                    {k.conjunto && ` · ${k.conjunto}`} · {k.revisadoPorNombre} · {fechaHora(k.fecha)}
+                    {k.observacion ? ` — ${k.observacion}` : ""}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {fila.m.observacionesCierre && (
+              <div>
+                <div className="font-medium">Observaciones</div>
+                <p className="whitespace-pre-line">{fila.m.observacionesCierre}</p>
+              </div>
+            )}
+            {fila.m.entregadaAt && <p>Entregada el {fila.m.entregadaAt.split("-").reverse().join("/")}.</p>}
+          </section>
+        )}
 
         <div className="grid grid-cols-2 gap-8 pt-8 text-xs text-foreground-muted">
           <div className="border-t border-foreground pt-1">Controló</div>

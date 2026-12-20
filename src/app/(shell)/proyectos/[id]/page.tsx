@@ -171,6 +171,7 @@ async function CuerpoOrden({ id, sp, fila, eventos, puedeCerrar }: { id: string;
     return (
       <div className="space-y-6 max-w-4xl">
         {ok && <Aviso tipo="ok">{ok}</Aviso>}
+        {error && <Aviso tipo="error">{error}</Aviso>}
         <Aviso tipo="ok">
           Orden {m.estadoProyecto === "entregado" ? "entregada" : "terminada"}.{" "}
           <Link href={`/ot/${id}`} className="underline">

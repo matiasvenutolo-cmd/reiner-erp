@@ -8,7 +8,7 @@
  * (src/lib/data/ot.ts) — acá sólo se guarda y se lee el control en sí.
  */
 import { codigoConVariante } from "@/lib/variante";
-import { and, eq, desc, inArray } from "drizzle-orm";
+import { and, eq, desc, gt, inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { controlArmado, procedimiento, usuario, otConjunto, otMaquina, otPieza, stockPieza, reservaStock, movimientoStock, stockConjunto, conjunto, proyectoEvento, pieza, piezaAdjunto } from "@/lib/db/schema";
 import { getOtMaquinaDetalle } from "./ot";
@@ -79,6 +79,44 @@ export async function registrarControlArmado(input: RegistrarControlArmadoInput)
       await db.insert(proyectoEvento).values({ otMaquinaId: oc.otMaquinaId, tipo: "terminado", texto: "Orden terminada: cierre registrado (control final OK)", usuarioId: input.usuarioId });
     }
   }
+}
+
+/** Comentarios 20/12 — observaciones generales del cierre de la orden (salen en la lista de partes impresa). */
+export async function guardarObservacionesCierre(otMaquinaId: string, texto: string): Promise<void> {
+  const limpio = texto.trim();
+  await db.update(otMaquina).set({ observacionesCierre: limpio || null, updatedAt: new Date() }).where(eq(otMaquina.id, otMaquinaId));
+}
+
+/**
+ * Comentarios 20/12 — «Marcar como entregada»: la orden terminada sale de planta. Lo que estaba en Productos
+ * terminados reservado para ella deja el stock (los conjuntos armados y las piezas reservadas), con su movimiento.
+ * Una orden para stock no se entrega: lo suyo queda libre en el stock.
+ */
+export async function marcarEntregada(otMaquinaId: string, fecha: string, usuarioId: string): Promise<{ conjuntos: number; piezas: number }> {
+  const [m] = await db.select().from(otMaquina).where(eq(otMaquina.id, otMaquinaId));
+  if (!m) throw new Error("No existe la orden.");
+  if (m.estadoProyecto !== "terminado") throw new Error("Sólo se puede entregar una orden terminada (con el cierre registrado).");
+  if (m.destino === "stock") throw new Error("Una orden para stock no se entrega: lo fabricado queda en el stock.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new Error("Falta la fecha de entrega.");
+  return db.transaction(async (tx) => {
+    let piezas = 0;
+    const reservas = await tx.select().from(reservaStock).where(and(eq(reservaStock.otMaquinaId, otMaquinaId), gt(reservaStock.cantidad, 0)));
+    for (const r of reservas) {
+      const [st] = await tx.select().from(stockPieza).where(eq(stockPieza.piezaId, r.piezaId));
+      const sale = Math.min(r.cantidad, st?.cantidadDisponible ?? 0);
+      if (sale > 0) {
+        await tx.update(stockPieza).set({ cantidadDisponible: st!.cantidadDisponible - sale, updatedAt: new Date() }).where(eq(stockPieza.piezaId, r.piezaId));
+        await tx.insert(movimientoStock).values({ piezaId: r.piezaId, tipo: "egreso", cantidad: sale, usuarioId, observacion: `Entrega de la orden ${m.codigo}` });
+        piezas += sale;
+      }
+      await tx.update(reservaStock).set({ cantidad: 0 }).where(eq(reservaStock.id, r.id));
+    }
+    const conjuntos = await tx.update(stockConjunto).set({ cantidad: 0 }).where(and(eq(stockConjunto.otMaquinaId, otMaquinaId), gt(stockConjunto.cantidad, 0))).returning({ id: stockConjunto.id });
+    await tx.update(otMaquina).set({ estadoProyecto: "entregado", entregadaAt: fecha, entregadaPorId: usuarioId, updatedAt: new Date() }).where(eq(otMaquina.id, otMaquinaId));
+    const [a, me, d] = fecha.split("-");
+    await tx.insert(proyectoEvento).values({ otMaquinaId, tipo: "entregado", texto: `Orden entregada el ${d}/${me}/${a}`, usuarioId });
+    return { conjuntos: conjuntos.length, piezas };
+  });
 }
 
 export type CierreConjunto = { otConjuntoId: string; codigo: string; nombre: string; terminado: boolean; controles: ControlArmadoConDetalle[]; ok: ControlArmadoConDetalle | null };
