@@ -15,7 +15,8 @@
  * el que se eligió usar en el paso 2 ("Fabricar igual" no reserva), y las piezas
  * destildadas como variantes directamente no se crean.
  */
-import { gruposDeEleccion, textoOpciones } from "@/lib/eleccion";
+import { textoPedido } from "@/lib/asistente";
+import { resolverPedido, usaAsistente } from "./asistente";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { otMaquina, otConjunto, otPieza, ordenBorrador, piezaConfiguracion, pieza, proyectoEvento, necesidadCompraOrden, operacion, proceso, registroOperacion } from "@/lib/db/schema";
@@ -64,12 +65,10 @@ export async function confirmarBorrador(
   // Lo que se muestra en el paso 2 es lo que se hace: mismo cálculo, con el stock de este momento.
   const qhf = await queHaceFaltaDeBorrador(b);
   if (!qhf.filas.length) throw new Error("La orden no tiene piezas: revisá el paso 1.");
-  // Si después de armar el borrador ingeniería agregó un grupo de selección, falta elegir la opción.
-  if (b.tipo !== "pieza") {
-    const van = await db.select({ id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre, conjuntoId: pieza.conjuntoId, variante: pieza.variante, grupoId: pieza.grupoId, opcion: pieza.opcion }).from(pieza).where(inArray(pieza.id, qhf.filas.map((f) => f.piezaId)));
-    const [sinElegir] = gruposDeEleccion(van);
-    if (sinElegir) throw new Error(`Falta elegir una opción (${textoOpciones(sinElegir[1])}): volvé al paso 1.`);
-  }
+  // Con los maestros de este momento: si ingeniería agregó algo para elegir después de armar el borrador, falta contestarlo.
+  const pedido = usaAsistente(b) ? await resolverPedido(b) : null;
+  if (pedido?.faltan) throw new Error(`Falta contestar ${plural(pedido.faltan, "pregunta")} del asistente: volvé a Opciones.`);
+  if (pedido?.sinModelo.length) throw new Error(`Falta el Modelo en ${plural(pedido.sinModelo.length, "pieza")} (${pedido.sinModelo.slice(0, 3).map((p) => p.codigo).join(", ")}${pedido.sinModelo.length > 3 ? "…" : ""}): lo completa Ingeniería.`);
   const configuracionId = await configuracionDe(b);
   const cfg = configuracionId ? await getConfiguracion(configuracionId) : undefined;
   if (configuracionId && !cfg) throw new Error("Configuración inválida.");
@@ -100,6 +99,8 @@ export async function confirmarBorrador(
       estadoProyecto: "activo",
       destino: b.destino === "stock" ? "stock" : esMaquina ? "maquina" : "repuesto",
       motivoStock: b.destino === "stock" ? b.motivoStock : null,
+      tamano: pedido?.preguntaTamano ? b.eleccion.tamano : null,
+      instrumentacion: pedido?.preguntaInstrumentacion ? b.eleccion.instrumentacion : null,
     })
     .returning({ id: otMaquina.id });
 
@@ -117,7 +118,9 @@ export async function confirmarBorrador(
   // Conjuntos: en una máquina, todos los del modelo más los que tengan piezas (como la generación de siempre).
   const todos = await getConjuntos();
   const idsConjunto = new Set(qhf.filas.map((f) => f.conjuntoId).filter((x): x is string => !!x));
-  if (esMaquina && cfg) for (const c of await getConjuntos(cfg.modeloId)) if (!c.opcional) idsConjunto.add(c.id); // un opcional sólo entra si se eligió
+  // Un conjunto opcional sólo entra si se eligió; y uno que quedó sin piezas por el Modelo, no va en esta máquina.
+  const vaciados = new Set((pedido?.fuera ?? []).map((f) => f.pieza.conjuntoId));
+  if (esMaquina && cfg) for (const c of await getConjuntos(cfg.modeloId)) if (!c.opcional && !vaciados.has(c.id)) idsConjunto.add(c.id);
   const conjuntos = todos.filter((c) => idsConjunto.has(c.id));
   const creados = conjuntos.length
     ? await db
@@ -205,7 +208,10 @@ export async function confirmarBorrador(
   const partes = [`entrega ${datos.fechaEntrega}`, `${plural(reservadas, "pieza")} reservada${reservadas === 1 ? "" : "s"} del stock`, `${plural(compras, "compra")} a Compras`, `${plural(nAlPlan, "pieza")} al plan`];
   // Comprometida antes de la fecha más temprana: queda en riesgo desde el inicio, y se anota.
   if (datos.temprana && datos.fechaEntrega < datos.temprana) partes.push(`en riesgo desde el inicio: la fecha más temprana calculada era ${datos.temprana}`);
-  if (b.excluidas?.length) partes.push(`${plural(b.excluidas.length, "pieza")} que no lleva este pedido`);
+  const modelo = pedido && textoPedido({ tamano: pedido.preguntaTamano ? b.eleccion.tamano : null, instrumentacion: pedido.preguntaInstrumentacion ? b.eleccion.instrumentacion : null });
+  if (modelo) partes.unshift(modelo);
+  const noLleva = (pedido?.fuera.length ?? 0) + (b.excluidas?.length ?? 0);
+  if (noLleva) partes.push(`${plural(noLleva, "pieza")} que no lleva este pedido`);
   await db.insert(proyectoEvento).values({ otMaquinaId: orden.id, tipo: "activado", texto: `Confirmada desde Generar orden: ${partes.join(" · ")}`, usuarioId: usuario.id });
 
   return { otMaquinaId: orden.id, reservadas, compras, alPlan: nAlPlan, esperanMaterial };

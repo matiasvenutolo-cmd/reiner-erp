@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { asc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { configuracion, conjunto, pieza, piezaConfiguracion, grupoSeleccion, cliente, montajeConjunto } from "@/lib/db/schema";
+import { configuracion, conjunto, pieza, piezaConfiguracion, cliente, montajeConjunto } from "@/lib/db/schema";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Aviso } from "@/components/ui/Aviso";
 import { ConfirmarBoton } from "@/components/ui/ConfirmarBoton";
@@ -9,7 +9,14 @@ import { BotonEnviar } from "@/components/ui/BotonEnviar";
 import { Paso1, type DatosPaso1, type PiezaDeMaquina } from "@/components/asistente/Paso1";
 import { siguienteCodigoSuelta } from "@/lib/data/codigos";
 import { QueHaceFalta } from "@/components/asistente/QueHaceFalta";
+import { Opciones } from "@/components/asistente/Opciones";
+import { FaltaModelo, Resumen } from "@/components/asistente/Resumen";
 import { getBorrador, queHaceFaltaDeBorrador } from "@/lib/data/que-hace-falta";
+import { resolverPedido, usaAsistente } from "@/lib/data/asistente";
+import { hayPreguntas, textoPedido } from "@/lib/asistente";
+import { modeloCompleto } from "@/lib/modelo-pieza";
+import { getUsuarioActual } from "@/lib/session";
+import { puedeEditarMaestros } from "@/lib/permisos";
 import { descartarBorradorAction, stockRevisadoAction, confirmarBorradorAction } from "@/app/actions/borrador";
 import { previaConfirmacion } from "@/lib/data/confirmar-orden";
 import { cuandoPuedeEstar } from "@/lib/planning/cuando-puede-estar";
@@ -17,24 +24,29 @@ import { capitalizar, fechaCorta, numero, plural } from "@/lib/formato";
 
 export const dynamic = "force-dynamic";
 
-const PASOS = ["Qué", "Qué hace falta", "Cuándo"];
+const PASOS = [
+  [1, "Qué"],
+  [2, "Opciones"],
+  [3, "Resumen"],
+  [4, "Qué hace falta"],
+  [5, "Cuándo"],
+] as const;
 
-function Indicador({ paso, borradorId }: { paso: number; borradorId?: string }) {
+/** `saltea`: los pasos que este pedido no tiene (una pieza suelta no tiene nada para elegir). `hasta`: el último que ya se puede abrir. */
+function Indicador({ paso, borradorId, saltea, hasta }: { paso: number; borradorId?: string; saltea: number[]; hasta: number }) {
   return (
     <ol className="flex flex-wrap items-center gap-2 text-sm mt-3" aria-label="Pasos">
-      {PASOS.map((l, i) => {
-        const n = i + 1;
+      {PASOS.filter(([n]) => !saltea.includes(n)).map(([n, l], i, todos) => {
         const actual = n === paso;
-        const puede = borradorId ? n <= 3 : n === 1;
         const contenido = (
           <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1 border ${actual ? "border-accent bg-accent text-accent-foreground font-semibold" : n < paso ? "border-accent text-accent" : "border-border text-foreground-muted"}`}>
-            <span className="tabular-nums">{n}</span> {l}
+            <span className="tabular-nums">{i + 1}</span> {l}
           </span>
         );
         return (
           <li key={l} className="flex items-center gap-2">
-            {i > 0 && <span className="text-foreground-muted" aria-hidden>›</span>}
-            {puede && !actual && borradorId ? <Link href={`/ot/nueva?borrador=${borradorId}&paso=${n}`}>{contenido}</Link> : contenido}
+            {borradorId && !actual && n <= hasta ? <Link href={`/ot/nueva?borrador=${borradorId}&paso=${n}`}>{contenido}</Link> : contenido}
+            {i < todos.length - 1 && <span className="text-foreground-muted" aria-hidden>›</span>}
           </li>
         );
       })}
@@ -43,8 +55,8 @@ function Indicador({ paso, borradorId }: { paso: number; borradorId?: string }) 
 }
 
 /**
- * "+ Generar orden" como asistente de tres pasos (simplificación §1): 1 Qué ·
- * 2 Qué hace falta · 3 Cuándo. Hasta confirmar, la orden es un borrador: no
+ * "+ Generar orden" como asistente (simplificación §1 y reunión 23/12): 1 Qué · 2 Opciones (120/124, con o sin
+ * instrumentar, opcionales y grupos) · 3 Resumen · 4 Qué hace falta · 5 Cuándo. Hasta confirmar, la orden es un borrador: no
  * reserva stock, no genera compras y no entra al plan. Se puede volver atrás
  * sin perder lo cargado.
  */
@@ -55,7 +67,12 @@ export default async function GenerarOrdenPage({
 }) {
   const sp = await searchParams;
   const borrador = sp.borrador ? await getBorrador(sp.borrador) : null;
-  const paso = borrador ? Math.min(3, Math.max(1, Number(sp.paso ?? 2))) : 1;
+  // Hasta dónde se puede llegar: sin contestar todo, hasta Opciones; con piezas sin Modelo, hasta el Resumen.
+  const pedido = borrador && !borrador.otMaquinaId && usaAsistente(borrador) ? await resolverPedido(borrador) : null;
+  const saltea = !borrador ? [] : !pedido ? [2, 3] : hayPreguntas(pedido) ? [] : [2];
+  const hasta = !borrador ? 1 : !pedido ? 5 : pedido.faltan ? 2 : pedido.sinModelo.length ? 3 : 5;
+  const pedidoPaso = Math.min(hasta, Math.max(1, Number(sp.paso) || 4));
+  const paso = saltea.includes(pedidoPaso) ? (pedido ? 3 : 4) : pedidoPaso;
   const borradorId = borrador && !borrador.otMaquinaId ? borrador.id : undefined;
 
   const header = (
@@ -70,13 +87,10 @@ export default async function GenerarOrdenPage({
               Pieza nueva a medida
             </Link>
           )}
-          <Link href="/ot/nueva/anterior" className="btn-texto btn-sm">
-            Usar el formulario anterior
-          </Link>
         </>
       }
     >
-      <Indicador paso={paso} borradorId={borradorId} />
+      <Indicador paso={paso} borradorId={borradorId} saltea={saltea} hasta={hasta} />
     </PageHeader>
   );
 
@@ -116,22 +130,11 @@ export default async function GenerarOrdenPage({
           conjunto: conjunto.nombre,
           conjuntoCodigo: conjunto.codigo,
           conjuntoId: conjunto.id,
-          // Comentarios 11/12: para preguntar qué variante lleva y qué opcionales.
-          nombreBase: pieza.nombre,
-          variante: pieza.variante,
-          material: pieza.material,
-          opcional: piezaConfiguracion.opcional,
-          // Reunión 23/12: grupos de selección y conjuntos opcionales.
-          grupoId: pieza.grupoId,
-          opcion: pieza.opcion,
-          grupoNombre: grupoSeleccion.nombre,
-          conjuntoOpcional: conjunto.opcional,
           archivada: sql<boolean>`${piezaConfiguracion.archivadaAt} is not null`,
         })
         .from(piezaConfiguracion)
         .innerJoin(pieza, eq(pieza.id, piezaConfiguracion.piezaId))
         .innerJoin(conjunto, eq(conjunto.id, pieza.conjuntoId))
-        .leftJoin(grupoSeleccion, eq(grupoSeleccion.id, pieza.grupoId))
         .orderBy(asc(conjunto.codigo), asc(pieza.nombre)),
       db.select({ id: cliente.id, nombre: cliente.razonSocial }).from(cliente).orderBy(cliente.razonSocial),
       db.select({ cfg: montajeConjunto.configuracionId, orden: montajeConjunto.orden, codigo: conjunto.codigo, nombre: conjunto.nombre }).from(montajeConjunto).innerJoin(conjunto, eq(conjunto.id, montajeConjunto.conjuntoId)),
@@ -159,14 +162,6 @@ export default async function GenerarOrdenPage({
         nombre: r.nombre,
         conjunto: `${r.conjuntoCodigo} ${r.conjunto}`,
         conjuntoId: r.conjuntoId,
-        nombreBase: r.nombreBase,
-        variante: r.variante,
-        material: r.material,
-        opcional: r.opcional,
-        grupoId: r.grupoId,
-        opcion: r.opcion,
-        grupoNombre: r.grupoNombre,
-        conjuntoOpcional: r.conjuntoOpcional,
         archivada: r.archivada,
       });
     // Prefill desde "Fabricar para stock" (ficha de stock) o la alerta de mínimo.
@@ -219,11 +214,13 @@ export default async function GenerarOrdenPage({
   ]);
   const que =
     borrador!.tipo === "maquina" ? `Máquina ${cfg?.nombre ?? ""}` : borrador!.tipo === "conjunto" ? `Conjunto ${conj?.codigo ?? ""} ${conj?.nombre ?? ""} · ${cfg?.nombre ?? ""}` : `${capitalizar(pz?.nombre ?? "")} (${pz?.codigo ?? ""})`;
+  const modelo = pedido && textoPedido({ tamano: pedido.preguntaTamano ? borrador!.eleccion.tamano : null, instrumentacion: pedido.preguntaInstrumentacion ? borrador!.eleccion.instrumentacion : null });
   const resumen = (
     <div className="tarjeta px-4 py-3 flex flex-wrap items-center justify-between gap-3">
       <div>
         <div className="font-semibold">
-          {que} × {numero(borrador!.cantidad)}
+          {que}
+          {modelo && paso > 2 ? ` · ${modelo}` : ""} × {numero(borrador!.cantidad)}
         </div>
         <div className="text-sm text-foreground-muted">
           {borrador!.destino === "stock" ? `Para stock · ${borrador!.motivoStock ?? ""}` : `Para ${cli?.nombre ?? "el cliente"}`}
@@ -244,13 +241,45 @@ export default async function GenerarOrdenPage({
     </div>
   );
 
-  // ── Paso 2 ──
-  if (paso === 2) {
+  // ── Paso 2 — Opciones, y paso 3 — Resumen (reunión 23/12) ──
+  if (pedido && (paso === 2 || paso === 3)) {
+    const puedeCompletar = puedeEditarMaestros((await getUsuarioActual()).rol);
+    // En Opciones se avisa de entrada por todas; en el Resumen, ya sólo por las que van.
+    const sinModelo = paso === 3 ? pedido.sinModelo : pedido.opciones.conModelo ? pedido.items.filter((p) => !modeloCompleto(p)) : [];
+    return (
+      <div className="space-y-4">
+        {header}
+        {sp.error && <Aviso tipo="error">{sp.error}</Aviso>}
+        {resumen}
+        <FaltaModelo piezas={sinModelo} configuracionId={borrador!.configuracionId!} puedeCompletar={puedeCompletar} />
+        {paso === 2 ? (
+          <Opciones borradorId={borrador!.id} items={pedido.items} inicial={borrador!.eleccion} opciones={pedido.opciones} />
+        ) : (
+          <>
+            <Resumen pedido={pedido} eleccion={borrador!.eleccion} borradorId={borrador!.id} cantidad={borrador!.cantidad} conOpciones={!saltea.includes(2)} />
+            <div className="flex flex-wrap justify-between gap-2 max-w-3xl">
+              <Link href={`/ot/nueva?borrador=${borrador!.id}&paso=${saltea.includes(2) ? 1 : 2}`} className="btn-secundario">
+                ← Volver
+              </Link>
+              {!pedido.sinModelo.length && pedido.lleva.length > 0 && (
+                <Link href={`/ot/nueva?borrador=${borrador!.id}&paso=4`} className="btn">
+                  Está bien: ver qué hace falta →
+                </Link>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  // ── Paso 4 — Qué hace falta ──
+  if (paso === 4) {
     const datos = await queHaceFaltaDeBorrador(borrador!);
     // Si el stock cambió desde la última vez, se avisa y se marcan las piezas.
     const visto = borrador!.stockVisto ?? {};
     const cambiaron = new Set(Object.entries(datos.stockActual).filter(([id, n]) => id in visto && visto[id] !== n).map(([id]) => id));
-    const base = `/ot/nueva?borrador=${borrador!.id}&paso=2`;
+    const base = `/ot/nueva?borrador=${borrador!.id}&paso=4`;
     return (
       <div className="space-y-4">
         {header}
@@ -269,10 +298,10 @@ export default async function GenerarOrdenPage({
         )}
         <QueHaceFalta datos={datos} tipo={borrador!.tipo as "maquina" | "conjunto" | "pieza"} borradorId={borrador!.id} ver={sp.ver} base={base} cambiaron={cambiaron} />
         <div className="flex flex-wrap justify-between gap-2">
-          <Link href={`/ot/nueva?borrador=${borrador!.id}&paso=1`} className="btn-secundario">
-            ← Volver al paso 1
+          <Link href={`/ot/nueva?borrador=${borrador!.id}&paso=${pedido ? 3 : 1}`} className="btn-secundario">
+            ← Volver
           </Link>
-          <Link href={`/ot/nueva?borrador=${borrador!.id}&paso=3`} className="btn">
+          <Link href={`/ot/nueva?borrador=${borrador!.id}&paso=5`} className="btn">
             Ver cuándo puede estar →
           </Link>
         </div>
@@ -280,7 +309,7 @@ export default async function GenerarOrdenPage({
     );
   }
 
-  // ── Paso 3 — Cuándo puede estar (simplificación §3): la fecha es un resultado ──
+  // ── Paso 5 — Cuándo puede estar (simplificación §3): la fecha es un resultado ──
   const [previa, cuando] = await Promise.all([previaConfirmacion(borrador!), cuandoPuedeEstar(borrador!)]);
   const hoy = cuando.hoy;
   const esMaquina = borrador!.tipo === "maquina";
@@ -345,7 +374,7 @@ export default async function GenerarOrdenPage({
         </div>
         {variasMaquinas && <Aviso tipo="error">Cada máquina es una orden con su propio número de serie: volvé al paso 1 y dejá cantidad 1.</Aviso>}
         <div className="flex flex-wrap justify-between gap-2">
-          <Link href={`/ot/nueva?borrador=${borrador!.id}&paso=2`} className="btn-secundario">
+          <Link href={`/ot/nueva?borrador=${borrador!.id}&paso=4`} className="btn-secundario">
             ← Volver a Qué hace falta
           </Link>
           <span className="flex flex-wrap gap-2">

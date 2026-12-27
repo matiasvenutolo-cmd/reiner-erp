@@ -12,6 +12,7 @@ import {
   getOtPiezaIdsSinEnviar,
 } from "@/lib/data/ot";
 import { getUsuarioDePlanta } from "@/lib/session";
+import { getConfiguracion } from "@/lib/data/maestros";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { otMaquina } from "@/lib/db/schema";
@@ -19,6 +20,12 @@ import { hoyISO } from "@/lib/fecha";
 
 function volverANuevaCon(mensaje: string): never {
   redirect(`/ot/nueva/anterior?error=${encodeURIComponent(mensaje)}`);
+}
+
+/** Reunión 23/12: una PS (o un conjunto suyo) lleva piezas según 120/124, I/S y lo elegido: se pide desde el asistente. */
+async function exigirSinAsistente(configuracionId: string) {
+  const cfg = await getConfiguracion(configuracionId);
+  if (cfg?.modeloId === "PS") throw new Error("Las máquinas PS y sus conjuntos se piden desde «Generar orden», que pregunta qué lleva.");
 }
 
 export async function crearOtMaquinaAction(formData: FormData) {
@@ -36,6 +43,7 @@ export async function crearOtMaquinaAction(formData: FormData) {
 
   let id: string;
   try {
+    await exigirSinAsistente(configuracionId);
     id = await generarOtMaquina({
       configuracionId,
       numeroSerie,
@@ -121,6 +129,7 @@ export async function crearOrdenSueltaAction(formData: FormData) {
     if (tipo === "conjunto") {
       const conjuntoId = String(formData.get("conjuntoId") ?? "");
       if (!conjuntoId) throw new Error("Elegí un conjunto.");
+      await exigirSinAsistente(configuracionId);
       id = await generarOrdenSuelta({ ...base, tipo: "conjunto", conjuntoId });
     } else if (tipo === "pieza") {
       const piezaId = String(formData.get("piezaId") ?? "");

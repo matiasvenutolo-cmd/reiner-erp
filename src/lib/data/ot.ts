@@ -9,12 +9,13 @@
  */
 import { gruposDeEleccion, piezasFijas } from "@/lib/eleccion";
 import { siguienteCodigoSuelta } from "./codigos";
+import { resolverPedido, usaAsistente } from "./asistente";
 import { ordenNoArchivada } from "./archivo";
 import { controlaMateriaPrima, pasosQueBloquean } from "./materia-prima";
 import { eq, inArray, and, desc, asc, isNull, isNotNull, ne, or } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { avancePasos, getPasosConLote } from "./produccion";
-import { otMaquina, otConjunto, otPieza, registroOperacion, cliente, operacion, proceso, configuracion, pieza, necesidadCompraOrden, pedidoCompra } from "@/lib/db/schema";
+import { otMaquina, otConjunto, otPieza, registroOperacion, cliente, operacion, proceso, configuracion, pieza, necesidadCompraOrden, pedidoCompra, ordenBorrador } from "@/lib/db/schema";
 import type { OtMaquina, OtPieza } from "@/lib/db/schema";
 import {
   getConjuntos,
@@ -448,7 +449,13 @@ export async function completarOtConjunto(otConjuntoId: string): Promise<number>
   const [maquina] = await db.select().from(otMaquina).where(eq(otMaquina.id, otc.otMaquinaId));
   if (!maquina) throw new Error("OT de máquina inexistente.");
 
-  const delConjunto = maquina.configuracionId ? (await getPiezasPorConfiguracion(maquina.configuracionId)).filter((p) => p.conjuntoId === otc.conjuntoId) : [];
+  let delConjunto = maquina.configuracionId ? (await getPiezasPorConfiguracion(maquina.configuracionId)).filter((p) => p.conjuntoId === otc.conjuntoId) : [];
+  // Reunión 23/12: si la orden salió del asistente, lleva lo que se eligió ahí (120/124, I/S, opcionales y grupos).
+  const [borrador] = await db.select().from(ordenBorrador).where(eq(ordenBorrador.otMaquinaId, maquina.id));
+  if (borrador && usaAsistente(borrador)) {
+    const lleva = new Set((await resolverPedido(borrador)).lleva.map((p) => p.id));
+    delConjunto = delConjunto.filter((p) => lleva.has(p.id)).map((p) => ({ ...p, opcional: false, cantidadNecesaria: p.cantidadNecesaria * Math.max(1, borrador.cantidad) }));
+  }
   const piezasConfig = piezasFijas(delConjunto, { conConjuntosOpcionales: true });
   const piezasAInsertar: (typeof otPieza.$inferInsert)[] = [];
   let seq = 0;

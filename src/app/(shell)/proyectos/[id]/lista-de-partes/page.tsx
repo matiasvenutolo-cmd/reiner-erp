@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { otMaquina, configuracion, cliente } from "@/lib/db/schema";
+import { textoPedido } from "@/lib/asistente";
 import { armarListaPartes, getCierreOrden } from "@/lib/data/armado";
 import { urlDeAdjunto } from "@/lib/blob";
 import { ImprimirButton } from "@/components/ImprimirButton";
@@ -60,7 +61,7 @@ export default async function ListaDePartesPage({ params }: { params: Promise<{ 
           <div>
             <div className="text-lg font-bold">Lista de partes · {fila.m.codigo}</div>
             <div className="text-foreground-muted">
-              {[fila.config, fila.m.tipo === "suelta" ? fila.m.numeroSerie : `Serie ${fila.m.numeroSerie}`, fila.cliente ?? (fila.m.destino === "stock" ? "Para stock" : null)].filter(Boolean).join(" · ")}
+              {[fila.config, textoPedido(fila.m), fila.m.tipo === "suelta" ? fila.m.numeroSerie : `Serie ${fila.m.numeroSerie}`, fila.cliente ?? (fila.m.destino === "stock" ? "Para stock" : null)].filter(Boolean).join(" · ")}
             </div>
             <div className="text-foreground-muted">
               {cerrada ? `Guardada al cerrar la orden, el ${fecha(cerrada.at)}.` : "Vista previa con los datos de hoy: queda guardada cuando se cierra la orden."}

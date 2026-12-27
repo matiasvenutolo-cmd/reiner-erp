@@ -20,14 +20,15 @@
  * - Criterio: la materia prima en stock se identifica por nombre (el material de la pieza igual al artículo
  *   de materia prima, sin importar mayúsculas ni acentos). No hay otro vínculo en los maestros.
  */
-import { and, eq, gt, inArray, sql, isNull } from "drizzle-orm";
+import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
-  pieza, piezaConfiguracion, conjunto, operacion, proceso, stockPieza, reservaStock, articuloStock, proveedor, ordenBorrador, otConjunto, otPieza,
+  pieza, conjunto, operacion, proceso, stockPieza, reservaStock, articuloStock, proveedor, ordenBorrador, otConjunto, otPieza,
 } from "@/lib/db/schema";
 import type { OrdenBorrador } from "@/lib/db/schema";
 import { normalizarBusqueda } from "@/lib/formato";
 import { reservaVigente } from "./stock";
+import { resolverPedido, usaAsistente } from "./asistente";
 import { controlaMateriaPrima } from "./materia-prima";
 import type { Tono } from "@/components/ui/Etiqueta";
 
@@ -85,20 +86,16 @@ export type QueHaceFalta = {
 };
 
 /** Piezas que necesita un borrador (con la cantidad de máquinas, conjuntos o piezas que se piden). */
-export async function itemsDeBorrador(b: Pick<OrdenBorrador, "tipo" | "configuracionId" | "conjuntoId" | "piezaId" | "cantidad" | "excluidas">): Promise<ItemNecesario[]> {
+export async function itemsDeBorrador(b: Pick<OrdenBorrador, "tipo" | "configuracionId" | "conjuntoId" | "piezaId" | "cantidad" | "excluidas" | "eleccion">): Promise<ItemNecesario[]> {
   const k = Math.max(1, b.cantidad);
   if (b.tipo === "pieza" && b.piezaId) {
     const [p] = await db.select({ conjuntoId: pieza.conjuntoId }).from(pieza).where(eq(pieza.id, b.piezaId));
     return [{ piezaId: b.piezaId, necesaria: k, conjuntoId: p?.conjuntoId ?? null }];
   }
-  if (!b.configuracionId) return [];
-  const filas = await db
-    .select({ piezaId: piezaConfiguracion.piezaId, necesaria: piezaConfiguracion.cantidadNecesaria, conjuntoId: pieza.conjuntoId })
-    .from(piezaConfiguracion)
-    .innerJoin(pieza, eq(pieza.id, piezaConfiguracion.piezaId))
-    .where(and(b.tipo === "conjunto" && b.conjuntoId ? and(eq(piezaConfiguracion.configuracionId, b.configuracionId), eq(pieza.conjuntoId, b.conjuntoId)) : eq(piezaConfiguracion.configuracionId, b.configuracionId), isNull(piezaConfiguracion.archivadaAt)));
-  const fuera = new Set(b.excluidas ?? []);
-  return filas.filter((f) => !fuera.has(f.piezaId)).map((f) => ({ ...f, necesaria: f.necesaria * k }));
+  if (!usaAsistente(b)) return [];
+  // Máquina o conjunto: lo que lleva según lo contestado en el asistente.
+  const { lleva } = await resolverPedido(b);
+  return lleva.map((p) => ({ piezaId: p.id, necesaria: p.cantidad * k, conjuntoId: p.conjuntoId }));
 }
 
 /** Stock libre de piezas = en almacén − reservado para alguna orden. */

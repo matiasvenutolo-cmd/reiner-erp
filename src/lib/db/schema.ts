@@ -26,6 +26,7 @@ import {
   jsonb,
   unique,
 } from "drizzle-orm/pg-core";
+import type { Eleccion } from "@/lib/asistente";
 
 const id = () =>
   text("id")
@@ -596,6 +597,9 @@ export const otMaquina = pgTable("ot_maquina", {
   fechaInicioProyecto: date("fecha_inicio_proyecto"),
   prioridad: text("prioridad").notNull().default("normal"), // normal | alta
   estadoProyecto: text("estado_proyecto").notNull().default("borrador"), // borrador | activo | en_montaje | terminado | entregado | pausado | archivado
+  /** Reunión 23/12: qué máquina PS es la orden — 120 o 124, instrumentada (I) o sin instrumentar (S). */
+  tamano: text("tamano"),
+  instrumentacion: text("instrumentacion"),
   /** Reorganización 30/10 §6.1 — el estado que tenía antes de archivarla, para desarchivarla igual que estaba. */
   estadoAntesDeArchivar: text("estado_antes_de_archivar"),
   destino: text("destino").notNull().default("maquina"), // maquina | repuesto | stock
@@ -1270,7 +1274,9 @@ export const ordenBorrador = pgTable("orden_borrador", {
   numeroSerie: text("numero_serie"),
   ordenCompra: text("orden_compra"),
   motivoStock: text("motivo_stock"),
-  /** Piezas que este pedido no lleva (variantes). */
+  /** Lo contestado en el asistente (reunión 23/12): 120/124, I/S, opcionales y grupos de selección. */
+  eleccion: jsonb("eleccion").$type<Eleccion>().notNull().default({}),
+  /** Piezas destildadas a mano en el paso 1 (conjuntos alternativos). */
   excluidas: jsonb("excluidas").$type<string[]>().notNull().default([]),
   /** Decisiones del paso 2: piezas a fabricar igual aunque haya stock, y compras que no se confirman. */
   decisiones: jsonb("decisiones").$type<{ fabricarIgual: string[]; noComprar: string[] }>().notNull().default({ fabricarIgual: [], noComprar: [] }),

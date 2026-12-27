@@ -8,6 +8,7 @@ import { getPlan } from "@/lib/planning/datos";
 import { estadoDePieza } from "@/lib/estado-pieza";
 import { EstadoPiezaChip } from "@/components/v2/EstadoPieza";
 import { capitalizar, fechaCorta, numero, plural } from "@/lib/formato";
+import { textoPedido } from "@/lib/asistente";
 import { getEsperaMaterialDeOrden, getNoComprarDeOrden } from "@/lib/data/gestion-compras";
 import { getProveedoresAfuera } from "@/lib/data/orden-detalle";
 
@@ -88,7 +89,7 @@ export default async function QueHaceFaltaOrdenPage({ params }: { params: Promis
         }
       />
       <p className="text-sm text-foreground-muted">
-        {[fila.cliente ?? (m.destino === "stock" ? "Para stock" : null), fila.config].filter(Boolean).join(" · ")} · lo que falta hacer hoy.
+        {[fila.cliente ?? (m.destino === "stock" ? "Para stock" : null), fila.config, textoPedido(fila.m)].filter(Boolean).join(" · ")} · lo que falta hacer hoy.
       </p>
       <section className="tarjeta">
         <h2 className="font-semibold px-4 pt-3 pb-2">

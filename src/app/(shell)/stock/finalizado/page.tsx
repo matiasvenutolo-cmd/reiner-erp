@@ -12,6 +12,7 @@ import { cargarPiezaTerminadaAction, guardarPuntosReordenAction } from "@/app/ac
 import { Codigo } from "@/components/ui/Codigo";
 import { Etiqueta, ESTADO_STOCK } from "@/components/ui/Etiqueta";
 import { capitalizar, numero } from "@/lib/formato";
+import { textoPedido } from "@/lib/asistente";
 import { getListaPiezasTerminadas, sugeridoReponer } from "@/lib/data/stock";
 import { codigoConVariante } from "@/lib/variante";
 import { getConjuntos, getConfiguraciones } from "@/lib/data/maestros";
@@ -53,7 +54,7 @@ export default async function StockFinalizadoPage({
   ]);
   const [conjuntosStock, maquinasTerminadas] = await Promise.all([
     db
-      .select({ s: stockConjunto, codigo: conjuntoT.codigo, nombre: conjuntoT.nombre, config: configuracion.nombre, orden: otMaquina.codigo, destino: otMaquina.destino })
+      .select({ s: stockConjunto, codigo: conjuntoT.codigo, nombre: conjuntoT.nombre, config: configuracion.nombre, orden: otMaquina.codigo, destino: otMaquina.destino, tamano: otMaquina.tamano, instrumentacion: otMaquina.instrumentacion })
       .from(stockConjunto)
       .innerJoin(conjuntoT, eq(conjuntoT.id, stockConjunto.conjuntoId))
       .leftJoin(configuracion, eq(configuracion.id, stockConjunto.configuracionId))
@@ -265,13 +266,13 @@ export default async function StockFinalizadoPage({
           <Vacio neutro>Todavía no hay conjuntos armados en stock.</Vacio>
         ) : (
           <ul className="tarjeta divide-y divide-border">
-            {conjuntosStock.map(({ s: c, codigo, nombre, config, orden, destino }) => (
+            {conjuntosStock.map(({ s: c, codigo, nombre, config, orden, destino, tamano, instrumentacion }) => (
               <li key={c.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 text-sm">
                 <span className="flex-1 min-w-48">
                   <span className="font-medium">
                     {codigo} {nombre}
                   </span>
-                  {config && <span className="block text-xs text-foreground-muted">{config}</span>}
+                  {config && <span className="block text-xs text-foreground-muted">{[config, textoPedido({ tamano, instrumentacion })].filter(Boolean).join(" · ")}</span>}
                 </span>
                 <span className="tabular-nums">{numero(c.cantidad)} armado{c.cantidad === 1 ? "" : "s"}</span>
                 {orden && destino !== "stock" ? (

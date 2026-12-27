@@ -22,6 +22,7 @@ import { CierreOrden } from "@/components/orden/CierreOrden";
 import { AvisosRuta } from "@/components/orden/AvisosRuta";
 import { Etiqueta } from "@/components/ui/Etiqueta";
 import { capitalizar, diasHabiles, numero, plural } from "@/lib/formato";
+import { textoPedido } from "@/lib/asistente";
 import { activarProyectoAction, pausarProyectoAction } from "@/app/actions/v2";
 import type { Causa } from "@/lib/planning/motor";
 
@@ -110,6 +111,7 @@ export default async function ProyectoPage({ params, searchParams }: { params: P
         <span className="flex flex-wrap items-center gap-2">
           {m.codigo}
           <span className="badge-estado bg-surface-muted text-foreground">{tipo}</span>
+          {textoPedido(m) && <span className="badge-estado bg-surface-muted text-foreground">{textoPedido(m)}</span>}
           {cerrada && <span className={`badge-estado ${m.estadoProyecto === "entregado" ? "bg-verde text-white" : "bg-verde-bg text-verde-fg"}`}>{m.estadoProyecto === "entregado" ? "Entregada" : "Terminada"}</span>}
           {m.esDemo && <span className="badge-estado bg-demo-bg text-demo-fg">demo</span>}
           {m.prioridad === "alta" && <span className="badge-estado badge-alerta">Prioridad alta</span>}

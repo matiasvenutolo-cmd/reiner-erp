@@ -10,15 +10,15 @@ import { revalidatePath } from "next/cache";
 import { revalidatePath as invalidarTodo } from "@/lib/revalidar";
 import { confirmarBorrador } from "@/lib/data/confirmar-orden";
 import { plural } from "@/lib/formato";
-import { resolverEleccion, textoOpciones } from "@/lib/eleccion";
-import { getPiezasPorConfiguracion } from "@/lib/data/maestros";
+import { hayPreguntas, INSTRUMENTACION_PEDIDA, TAMANO_PEDIDO, type Eleccion } from "@/lib/asistente";
+import { resolverPedido, usaAsistente } from "@/lib/data/asistente";
 import { itemsDeBorrador, stockLibreDe, getBorrador } from "@/lib/data/que-hace-falta";
 import { crearPiezaAMedida, MAX_PASOS, type PasoAMedida } from "@/lib/data/pieza-a-medida";
 
 /**
  * Asistente "+ Generar orden" (simplificación §1). Mientras la orden es un
  * borrador sólo se guarda lo cargado y lo decidido: no se toca stock, compras
- * ni plan. Eso pasa recién al confirmar, en el paso 3.
+ * ni plan. Eso pasa recién al confirmar, en el último paso.
  */
 const t = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 
@@ -26,24 +26,7 @@ function volverConError(id: string | null, paso: number, mensaje: string): never
   redirect(`/ot/nueva?${id ? `borrador=${id}&` : ""}paso=${paso}&error=${encodeURIComponent(mensaje)}`);
 }
 
-/** Paso 1 — Qué hay que hacer. Crea el borrador o lo actualiza, y lleva al paso 2. */
-/**
- * Lo que el pedido no lleva: lo destildado de los conjuntos alternativos, los conjuntos y piezas opcionales que no se
- * tildaron y, de cada grupo de selección, las opciones no elegidas (reunión 23/12; también las variantes V1, V2…).
- */
-async function excluidasDelPedido(fd: FormData, id: string | null, tipo: string, configuracionId: string | null, conjuntoId: string | null): Promise<string[]> {
-  const fuera = tipo === "maquina" ? fd.getAll("quitar").map(String) : [];
-  if ((tipo !== "maquina" && tipo !== "conjunto") || !configuracionId) return fuera;
-  const items = (await getPiezasPorConfiguracion(configuracionId)).filter((p) => tipo === "maquina" || p.conjuntoId === conjuntoId);
-  const r = resolverEleccion(items, {
-    deGrupo: (clave) => t(fd, `variante__${clave}`),
-    piezasOpcionales: new Set(fd.getAll("opcional").map(String)),
-    conjuntosOpcionales: tipo === "maquina" ? new Set(fd.getAll("conjuntoOpcional").map(String)) : null,
-  });
-  if (r.faltaElegir) volverConError(id, 1, `Elegí cuál lleva: ${textoOpciones(r.faltaElegir)}.`);
-  return [...new Set([...fuera, ...r.fuera])];
-}
-
+/** Paso 1 — Qué hay que hacer. Crea el borrador o lo actualiza, y sigue con las opciones (o directo, si no hay nada para elegir). */
 export async function guardarPaso1Action(fd: FormData) {
   const u = await getUsuarioDePlanta();
   const id = t(fd, "id") || null;
@@ -71,7 +54,7 @@ export async function guardarPaso1Action(fd: FormData) {
   const clienteId = destino === "cliente" ? t(fd, "clienteId") || null : null;
   if (destino === "cliente" && !clienteId) volverConError(id, 1, "Elegí el cliente, o marcá que es para stock.");
 
-  const datos = {
+  const base = {
     tipo,
     configuracionId: tipo === "pieza" ? null : configuracionId,
     conjuntoId,
@@ -83,16 +66,15 @@ export async function guardarPaso1Action(fd: FormData) {
     numeroSerie: t(fd, "numeroSerie") || null,
     ordenCompra: t(fd, "ordenCompra") || null,
     motivoStock: destino === "stock" ? t(fd, "motivoStock") || "Reposición por mínimo" : null,
-    excluidas: await excluidasDelPedido(fd, id, tipo, configuracionId, conjuntoId),
+    excluidas: tipo === "maquina" ? [...new Set(fd.getAll("quitar").map(String))] : [],
     usuarioId: u.id,
     updatedAt: new Date(),
   };
-  // Si cambió qué se pide, lo decidido en el paso 2 ya no aplica.
+  // Si cambió qué se pide, lo contestado y lo decidido después ya no aplica.
   const anterior = id ? await getBorrador(id) : null;
-  const mismaEstructura = anterior && anterior.tipo === datos.tipo && anterior.configuracionId === datos.configuracionId && anterior.conjuntoId === datos.conjuntoId && anterior.piezaId === datos.piezaId;
-  const items = await itemsDeBorrador(datos);
-  const stock = await stockLibreDe([...new Set(items.map((i) => i.piezaId))]);
-  const stockVisto = Object.fromEntries(stock);
+  const mismaEstructura = !!anterior && anterior.tipo === base.tipo && anterior.configuracionId === base.configuracionId && anterior.conjuntoId === base.conjuntoId && anterior.piezaId === base.piezaId;
+  const datos = { ...base, eleccion: mismaEstructura ? anterior.eleccion : {} };
+  const stockVisto = await verStock(datos);
 
   let borradorId = id;
   if (anterior && !anterior.otMaquinaId) {
@@ -106,10 +88,41 @@ export async function guardarPaso1Action(fd: FormData) {
   }
   revalidatePath("/proyectos");
   revalidatePath("/ot/nueva");
-  redirect(`/ot/nueva?borrador=${borradorId}&paso=2`);
+  const paso = !usaAsistente(datos) ? 4 : hayPreguntas(await resolverPedido(datos)) ? 2 : 3;
+  redirect(`/ot/nueva?borrador=${borradorId}&paso=${paso}`);
 }
 
-/** Paso 2 — una decisión: "Usar stock / Fabricar igual" o "Comprar / No comprar". */
+async function verStock(b: Parameters<typeof itemsDeBorrador>[0]): Promise<Record<string, number>> {
+  const items = await itemsDeBorrador(b);
+  return Object.fromEntries(await stockLibreDe([...new Set(items.map((i) => i.piezaId))]));
+}
+
+/** Paso 2 — Opciones: 120/124, con o sin instrumentar, opcionales y grupos de selección (reunión 23/12). */
+export async function guardarOpcionesAction(fd: FormData) {
+  await getUsuarioDePlanta();
+  const id = t(fd, "id");
+  const b = await getBorrador(id);
+  if (!b || b.otMaquinaId || !usaAsistente(b)) volverConError(null, 1, "Ese borrador ya no existe.");
+  const siNo = (prefijo: string) =>
+    Object.fromEntries([...fd].filter(([k, v]) => k.startsWith(prefijo) && (v === "si" || v === "no")).map(([k, v]) => [k.slice(prefijo.length), v === "si"]));
+  const uno = (k: string, validos: readonly (readonly [string, string])[]) => validos.find(([v]) => v === t(fd, k))?.[0];
+  const eleccion: Eleccion = {
+    tamano: uno("tamano", TAMANO_PEDIDO),
+    instrumentacion: uno("instrumentacion", INSTRUMENTACION_PEDIDA),
+    conjuntos: siNo("conjunto__"),
+    piezas: siNo("pieza__"),
+    grupos: Object.fromEntries([...fd].filter(([k]) => k.startsWith("grupo__")).map(([k, v]) => [k.slice("grupo__".length), String(v)])),
+  };
+  const nuevo = { ...b!, eleccion };
+  // Se guarda aunque falte algo, para no perder lo contestado.
+  await db.update(ordenBorrador).set({ eleccion, stockVisto: await verStock(nuevo), updatedAt: new Date() }).where(eq(ordenBorrador.id, id));
+  revalidatePath("/ot/nueva");
+  const { faltan } = await resolverPedido(nuevo);
+  if (faltan) volverConError(id, 2, `Falta contestar ${plural(faltan, "pregunta")}.`);
+  redirect(`/ot/nueva?borrador=${id}&paso=3`);
+}
+
+/** Paso 4 — una decisión: "Usar stock / Fabricar igual" o "Comprar / No comprar". */
 export async function decisionBorradorAction(fd: FormData) {
   await getUsuarioDePlanta();
   const id = t(fd, "id");
@@ -121,7 +134,7 @@ export async function decisionBorradorAction(fd: FormData) {
   if (t(fd, "noComprar")) d.noComprar = alternar(d.noComprar, t(fd, "noComprar"));
   await db.update(ordenBorrador).set({ decisiones: d, updatedAt: new Date() }).where(eq(ordenBorrador.id, id));
   revalidatePath("/ot/nueva");
-  redirect(`/ot/nueva?borrador=${id}&paso=2${t(fd, "ver") ? `&ver=${t(fd, "ver")}` : ""}#${t(fd, "ancla") || "grupos"}`);
+  redirect(`/ot/nueva?borrador=${id}&paso=4${t(fd, "ver") ? `&ver=${t(fd, "ver")}` : ""}#${t(fd, "ancla") || "grupos"}`);
 }
 
 /** "Ya lo revisé": el stock cambió desde la última vez y la persona ya miró las piezas marcadas. */
@@ -130,11 +143,9 @@ export async function stockRevisadoAction(fd: FormData) {
   const id = t(fd, "id");
   const b = await getBorrador(id);
   if (!b) volverConError(null, 1, "Ese borrador ya no existe.");
-  const items = await itemsDeBorrador(b!);
-  const stock = await stockLibreDe([...new Set(items.map((i) => i.piezaId))]);
-  await db.update(ordenBorrador).set({ stockVisto: Object.fromEntries(stock) }).where(eq(ordenBorrador.id, id));
+  await db.update(ordenBorrador).set({ stockVisto: await verStock(b!) }).where(eq(ordenBorrador.id, id));
   revalidatePath("/ot/nueva");
-  redirect(`/ot/nueva?borrador=${id}&paso=2`);
+  redirect(`/ot/nueva?borrador=${id}&paso=4`);
 }
 
 /** Descartar un borrador: como nunca reservó ni pidió nada, no queda nada colgado. */
@@ -148,7 +159,7 @@ export async function descartarBorradorAction(fd: FormData) {
 }
 
 /**
- * Paso 3 — "Confirmar orden". Recién acá se reserva stock, se dejan las compras en Compras,
+ * Paso 5 — "Confirmar orden". Recién acá se reserva stock, se dejan las compras en Compras,
  * entra al plan lo que tiene material y la orden queda activa con su fecha.
  */
 export async function confirmarBorradorAction(fd: FormData) {
@@ -158,7 +169,7 @@ export async function confirmarBorradorAction(fd: FormData) {
   try {
     resultado = await confirmarBorrador(id, { fechaEntrega: t(fd, "fechaEntrega"), prioridad: t(fd, "prioridad") === "alta" ? "alta" : "normal", referencia: t(fd, "referencia"), temprana: /^\d{4}-\d{2}-\d{2}$/.test(t(fd, "temprana")) ? t(fd, "temprana") : undefined }, { id: u.id, nombre: u.nombre });
   } catch (e) {
-    volverConError(id, 3, e instanceof Error ? e.message : "No se pudo confirmar la orden.");
+    volverConError(id, 5, e instanceof Error ? e.message : "No se pudo confirmar la orden.");
   }
   // Esto sí cambia el plan, el stock y Compras: se invalida todo lo que lo mira.
   for (const r of ["/inicio", "/planificacion", "/proyectos", "/llegamos", "/pedir", "/liberacion", "/stock", "/compras", "/ot"]) invalidarTodo(r, "layout");

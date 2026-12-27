@@ -10,6 +10,7 @@ import { ImprimirButton } from "@/components/ImprimirButton";
 import { EstadoPiezaChip } from "@/components/v2/EstadoPieza";
 import { estadoDePieza } from "@/lib/estado-pieza";
 import { capitalizar, fechaCorta, horas, numero } from "@/lib/formato";
+import { textoPedido } from "@/lib/asistente";
 import type { Tarea } from "@/lib/planning/motor";
 
 export const dynamic = "force-dynamic";
@@ -91,7 +92,7 @@ export default async function InformeOrdenPage({ params }: { params: Promise<{ i
         <div className="flex items-start justify-between gap-4 border-b-2 border-foreground pb-2">
           <div>
             <div className="text-lg font-bold">Informe de la orden {fila.m.codigo}</div>
-            <div className="text-foreground-muted">{[fila.config, fila.cliente ?? (fila.m.destino === "stock" ? "Para stock" : null)].filter(Boolean).join(" · ")}</div>
+            <div className="text-foreground-muted">{[fila.config, textoPedido(fila.m), fila.cliente ?? (fila.m.destino === "stock" ? "Para stock" : null)].filter(Boolean).join(" · ")}</div>
           </div>
           <Image src="/reiner-logo.png" alt="REINER" width={120} height={26} />
         </div>

@@ -14,6 +14,7 @@ import { Etiqueta } from "@/components/ui/Etiqueta";
 import { Aviso, Vacio } from "@/components/ui/Aviso";
 import { fechaCorta, textoCausa } from "@/components/v2/Plan";
 import { capitalizar, plural } from "@/lib/formato";
+import { textoPedido } from "@/lib/asistente";
 import type { ProyectoPlan } from "@/lib/planning/motor";
 
 export const dynamic = "force-dynamic";
@@ -37,7 +38,7 @@ function TarjetaProyecto({ x, p, hoy }: { x: Fila; p: ProyectoPlan; hoy: string 
         <div className="min-w-0">
           <div className="text-lg font-bold leading-tight">{x.cliente ?? x.config ?? x.m.codigo}</div>
           <div className="text-sm text-foreground-muted">
-            {[x.cliente ? x.config : null, x.m.codigo].filter(Boolean).join(" · ")}
+            {[x.cliente ? x.config : null, textoPedido(x.m), x.m.codigo].filter(Boolean).join(" · ")}
             {x.m.esDemo && <span className="badge-estado bg-demo-bg text-demo-fg ml-2">demo</span>}
             {x.m.prioridad === "alta" && <span className="ml-2"><Etiqueta tono="naranja" sinIcono>prioridad alta</Etiqueta></span>}
           </div>
@@ -115,7 +116,7 @@ export default async function ProyectosPage({ searchParams }: { searchParams: Pr
                   <span className="text-sm text-foreground-muted"> · creado el {fechaCorta(b.createdAt.toISOString().slice(0, 10), hoy)}</span>
                 </span>
                 <span className="flex gap-2 shrink-0">
-                  <Link href={`/ot/nueva?borrador=${b.id}&paso=2`} className="btn btn-sm">
+                  <Link href={`/ot/nueva?borrador=${b.id}`} className="btn btn-sm">
                     Seguir →
                   </Link>
                   <form action={descartarBorradorAction}>
