@@ -153,6 +153,12 @@ export function HojaInforme({ inf, baseFotos, cuestionario, conjuntos }: { inf: 
         .informe-st .t td, .informe-st .t th { border: 1.5px solid #222; padding: 3px 6px; vertical-align: top; }
         .informe-st .t th { font-style: italic; text-transform: uppercase; font-size: 11px; background: #f3f3f3; }
         .informe-st .renglon { border-bottom: 1px solid #555; padding: 2px 2px; min-height: 1.6em; }
+        .informe-st .c-verde { background: #c6efce; color: #0b5d1e; }
+        .informe-st .c-amarillo { background: #ffeb9c; color: #7a5200; }
+        .informe-st .c-rojo { background: #ffc7ce; color: #9c0006; }
+        .informe-st .c-gris { background: #d9d9d9; color: #333; }
+        /* El navegador saca los fondos al imprimir si no se le pide lo contrario. */
+        .informe-st td, .informe-st th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         @media print {
           @page { size: A4; margin: 10mm; }
           body { background: white !important; }
@@ -174,7 +180,7 @@ export function HojaInforme({ inf, baseFotos, cuestionario, conjuntos }: { inf: 
             <Fila k="Número de servicio" v={inf.numero} grande />
             <Fila k="Tipo de servicio" v={inf.tipoNombre} grande />
             <Fila k="Identificación" v={inf.maquina.nombre} grande />
-            <Fila k="Estado de la máquina" v={ESTADO_MAQUINA_LABEL[inf.estadoMaquina as EstadoMaquina] ?? inf.estadoMaquina} grande />
+            <Fila k="Estado de la máquina" v={ESTADO_MAQUINA_LABEL[inf.estadoMaquina as EstadoMaquina] ?? inf.estadoMaquina} grande color={COLOR_ESTADO[inf.estadoMaquina as EstadoMaquina]} />
             <Fila k="Fecha de intervención" v={formatearFecha(inf.fecha, "")} grande />
             <Fila k="Laboratorio" v={[inf.maquina.clienteNombre, inf.maquina.planta].filter(Boolean).join(" · ")} grande />
             <Fila k="Técnico responsable" v={inf.tecnicoNombre} grande />
@@ -227,11 +233,15 @@ export function HojaInforme({ inf, baseFotos, cuestionario, conjuntos }: { inf: 
   );
 }
 
-function Fila({ k, v, grande }: { k: string; v?: string | null; grande?: boolean }) {
+/** Reunión 23/12: los estados salen en color, los mismos que en la carga del informe. */
+const COLOR_RESPUESTA: Record<string, string> = { B: "c-verde", SI: "c-verde", R: "c-amarillo", M: "c-rojo", NO: "c-gris" };
+const COLOR_ESTADO: Record<EstadoMaquina, string> = { operativa: "c-verde", con_observaciones: "c-amarillo", detenida: "c-rojo", fuera_de_servicio: "c-rojo" };
+
+function Fila({ k, v, grande, color }: { k: string; v?: string | null; grande?: boolean; color?: string }) {
   return (
     <tr>
       <td className={`w-1/2 font-bold italic uppercase ${grande ? "text-center py-2" : "text-[11px]"}`}>{k}</td>
-      <td className={grande ? "text-center py-2" : ""}>{v || ""}</td>
+      <td className={`${grande ? "text-center py-2" : ""} ${v && color ? `font-bold ${color}` : ""}`}>{v || ""}</td>
     </tr>
   );
 }
@@ -274,7 +284,7 @@ function TablaChecklist({ items, r, columnas, notas }: { items: ItemPlantilla[];
                   <tr key={it.id}>
                     <td className="uppercase italic">{it.texto}</td>
                     {columnas.map((c) => (
-                      <td key={c} className="text-center font-bold tabular-nums">
+                      <td key={c} className={`text-center font-bold tabular-nums ${c !== "V" && x.v === c ? (COLOR_RESPUESTA[c] ?? "") : ""}`}>
                         {c === "V" ? (x.valor ?? "") : x.v === c ? "X" : ""}
                       </td>
                     ))}

@@ -16,10 +16,11 @@
  * origen "definido" (definido por REINER).
  */
 import * as XLSX from "xlsx";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { configuracion, conjunto, conjuntoModelo, pieza, piezaConfiguracion, operacion, proceso, centroTrabajo, dispositivo, proveedor, importacion } from "@/lib/db/schema";
 import { normalizarBusqueda } from "@/lib/formato";
+import { idLibrePieza } from "./ingenieria";
 
 // ── Columnas de la plantilla ─────────────────────────────────────────────
 
@@ -124,6 +125,7 @@ export async function leerArchivo(nombreArchivo: string, contenido: ArrayBuffer,
 export type Problema = { hoja: string; fila: string; texto: string };
 
 type PiezaPlan = {
+  id: string;
   codigo: string;
   nombre: string;
   conjuntoId: string;
@@ -191,18 +193,23 @@ export async function analizar(datos: { piezas: Record<string, unknown>[]; pasos
   const filasPasos = (datos.pasos as Fila[]).filter((f) => !esEjemplo(f));
 
   const codigos = [...new Set([...filasPiezas.map((f) => f.codigo), ...filasPasos.map((f) => f.codigo)].filter(Boolean))];
-  const [configs, conjuntos, procesos, centros, dispositivos, proveedores, piezasBase, pasosBase] = await Promise.all([
+  // El id de la pieza ya no es siempre su código (se puede editar): se busca por código entre las vigentes. Las variantes
+  // viejas comparten código: manda la primera (la que tiene ese id).
+  const piezasBase = codigos.length ? await db.select().from(pieza).where(and(inArray(pieza.codigo, codigos), isNull(pieza.versionDe))) : [];
+  piezasBase.sort((a, b) => Number(a.id === a.codigo) - Number(b.id === b.codigo));
+  const [configs, conjuntos, procesos, centros, dispositivos, proveedores, pasosBase] = await Promise.all([
     db.select().from(configuracion),
     db.select().from(conjunto),
     db.select().from(proceso),
     db.select().from(centroTrabajo),
     db.select().from(dispositivo),
     db.select({ id: proveedor.id, codigo: proveedor.id, nombre: proveedor.razonSocial }).from(proveedor),
-    codigos.length ? db.select().from(pieza).where(inArray(pieza.id, codigos)) : Promise.resolve([]),
-    codigos.length ? db.select().from(operacion).where(inArray(operacion.piezaId, codigos)) : Promise.resolve([]),
+    piezasBase.length ? db.select().from(operacion).where(inArray(operacion.piezaId, piezasBase.map((p) => p.id))) : Promise.resolve([]),
   ]);
   const configsVisibles = configs.filter((c) => !c.archivada);
-  const base = new Map(piezasBase.map((p) => [p.id, p]));
+  const base = new Map(piezasBase.map((p) => [p.codigo, p]));
+  const idDe = new Map(piezasBase.map((p) => [p.codigo, p.id]));
+  for (const c of codigos) if (!idDe.has(c)) idDe.set(c, await idLibrePieza(c));
 
   // Hoja Piezas
   const planPiezas: PiezaPlan[] = [];
@@ -250,6 +257,7 @@ export async function analizar(datos: { piezas: Record<string, unknown>[]; pasos
     const clase = tipo === "fabricada" ? "fabricada" : anterior?.clase === "a_medida" ? "a_medida" : "comercial";
     if (tipo === "comprada" && !anterior?.proveedorHabitualId) aviso(H, f.fila, `${f.codigo}: se compra y no tiene proveedor habitual cargado.`);
     planPiezas.push({
+      id: idDe.get(f.codigo)!,
       codigo: f.codigo,
       nombre: f.nombre,
       conjuntoId: conj.id,
@@ -312,7 +320,7 @@ export async function analizar(datos: { piezas: Record<string, unknown>[]; pasos
       err(H, f.fila, "Setup, por unidad y plazo tienen que ser números (0 o más).");
       continue;
     }
-    const existente = pasosBase.find((o) => o.piezaId === f.codigo && o.secuencia === n);
+    const existente = pasosBase.find((o) => o.piezaId === idDe.get(f.codigo) && o.secuencia === n);
     if (pr.tipo === "interno" && setup == null && unidad == null && existente?.setupMin == null && existente?.minPorUnidad == null)
       aviso(H, f.fila, `${f.codigo} paso ${n} (${pr.nombre}): sin tiempo, usa el del proceso.`);
     let proveedorId: string | null = null;
@@ -335,8 +343,8 @@ export async function analizar(datos: { piezas: Record<string, unknown>[]; pasos
       }
     }
     planPasos.push({
-      id: existente?.id ?? `${f.codigo}-op${n}`,
-      piezaId: f.codigo,
+      id: existente?.id ?? `${idDe.get(f.codigo)}-op-${crypto.randomUUID().slice(0, 8)}`,
+      piezaId: idDe.get(f.codigo)!,
       secuencia: n,
       procesoId: pr.id,
       centroId,
@@ -354,8 +362,8 @@ export async function analizar(datos: { piezas: Record<string, unknown>[]; pasos
   // Avisos por pieza: fabricada sin hoja de ruta, pasos de la base que no vinieron en el archivo.
   for (const p of planPiezas) {
     const fila = vistos.get(p.codigo)!;
-    const delArchivo = planPasos.filter((x) => x.piezaId === p.codigo);
-    const deBase = pasosBase.filter((o) => o.piezaId === p.codigo);
+    const delArchivo = planPasos.filter((x) => x.piezaId === p.id);
+    const deBase = pasosBase.filter((o) => o.piezaId === p.id);
     if (p.tipo === "fabricada" && !delArchivo.length && !deBase.length) aviso(HOJA_PIEZAS, fila, `${p.codigo}: es fabricada y no tiene hoja de ruta.`);
     const sobran = deBase.filter((o) => delArchivo.length && !delArchivo.some((x) => x.secuencia === o.secuencia));
     if (sobran.length) aviso(HOJA_PIEZAS, fila, `${p.codigo}: tiene ${sobran.length} paso(s) cargado(s) que no vienen en el archivo (${sobran.map((o) => o.secuencia).join(", ")}); se dejan como están.`);
@@ -406,11 +414,11 @@ export async function aplicarImportacion(id: string): Promise<Record<string, num
         ...(p.revision ? { revision: p.revision } : {}),
         ...(p.material ? { material: p.material } : {}),
       };
-      if (p.nueva) await tx.insert(pieza).values({ id: p.codigo, codigo: p.codigo, ...cambios });
-      else await tx.update(pieza).set(cambios).where(eq(pieza.id, p.codigo));
+      if (p.nueva) await tx.insert(pieza).values({ id: p.id, codigo: p.codigo, ...cambios });
+      else await tx.update(pieza).set(cambios).where(eq(pieza.id, p.id));
       await tx
         .insert(piezaConfiguracion)
-        .values({ piezaId: p.codigo, configuracionId: p.configuracionId, cantidadNecesaria: p.cantidad })
+        .values({ piezaId: p.id, configuracionId: p.configuracionId, cantidadNecesaria: p.cantidad })
         .onConflictDoUpdate({ target: [piezaConfiguracion.piezaId, piezaConfiguracion.configuracionId], set: { cantidadNecesaria: p.cantidad } });
     }
     const nuevosDisp = [...new Map(pasos.filter((x) => x.dispositivoNuevo).map((x) => [x.dispositivoNuevo!.id, x.dispositivoNuevo!])).values()];

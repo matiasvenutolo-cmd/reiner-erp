@@ -273,12 +273,10 @@ export function UsarBarra({ campos, tipos, pide }: { campos: Record<string, stri
   const [abierto, setAbierto] = useState(false);
   const [tipoId, setTipoId] = useState<string | null>(null);
   const [barraId, setBarraId] = useState<string | null>(null);
-  const [queda, setQueda] = useState("");
   const cerrar = () => {
     setAbierto(false);
     setTipoId(null);
     setBarraId(null);
-    setQueda("");
   };
   if (!abierto)
     return (
@@ -288,8 +286,6 @@ export function UsarBarra({ campos, tipos, pide }: { campos: Record<string, stri
     );
   const tipo = tipos.find((t) => t.id === tipoId);
   const barra = tipo?.barras.find((b) => b.id === barraId);
-  const quedaNum = queda === "" ? null : Number(queda);
-  const valido = barra != null && quedaNum != null && Number.isInteger(quedaNum) && quedaNum >= 0 && quedaNum < barra.largoMm;
   return (
     <div className="rounded-xl border-2 border-border p-3 space-y-3">
       <div className="flex items-center justify-between gap-2">
@@ -318,24 +314,68 @@ export function UsarBarra({ campos, tipos, pide }: { campos: Record<string, stri
           ))}
         </div>
       )}
-      {barra && (
-        <FormPlanta accion="usarBarra" campos={{ ...campos, barraId: barra.id, vistoMm: String(barra.largoMm) }} className="space-y-3">
-          <label className="block">
-            <span className="text-[15px] text-foreground-muted">Tenía {mm(barra.largoMm)}. ¿Cuánto quedó, en milímetros?</span>
-            <input name="quedaMm" type="number" inputMode="numeric" min={0} value={queda} onChange={(e) => setQueda(e.target.value)} className="input text-2xl font-bold tabular-nums mt-1" />
-          </label>
-          <p className="text-[15px]" aria-live="polite">
-            {queda === "" ? "Si se terminó, poné 0." : valido ? `Usaste ${mm(barra.largoMm - quedaNum!)}.` : `Tiene que ser menos de ${mm(barra.largoMm)}.`}
-          </p>
-          <button disabled={!valido} className="btn w-full text-lg">
-            Guardar
-          </button>
-          {/* Lo que quedó no sirve: sale del stock. El largo, si lo midió, queda como descarte. */}
-          <button name="scrap" value="1" className="btn-secundario w-full">
-            Lo que quedó no sirve: a scrap
-          </button>
-        </FormPlanta>
-      )}
+      {barra && <CuantoQuedo key={barra.id} campos={campos} barra={barra} />}
+    </div>
+  );
+}
+
+/** "Tenía 1.250 mm. ¿Cuánto quedó?": el mismo formulario en la tarea y en la pestaña Barras. */
+function CuantoQuedo({ campos, barra }: { campos: Record<string, string>; barra: BarrasParaUsar[number]["barras"][number] }) {
+  const [queda, setQueda] = useState("");
+  const quedaNum = queda === "" ? null : Number(queda);
+  const valido = quedaNum != null && Number.isInteger(quedaNum) && quedaNum >= 0 && quedaNum < barra.largoMm;
+  return (
+    <FormPlanta accion="usarBarra" campos={{ ...campos, barraId: barra.id, vistoMm: String(barra.largoMm) }} className="space-y-3">
+      <label className="block">
+        <span className="text-[15px] text-foreground-muted">Tenía {mm(barra.largoMm)}. ¿Cuánto quedó, en milímetros?</span>
+        <input name="quedaMm" type="number" inputMode="numeric" min={0} value={queda} onChange={(e) => setQueda(e.target.value)} className="input text-2xl font-bold tabular-nums mt-1" />
+      </label>
+      <p className="text-[15px]" aria-live="polite">
+        {queda === "" ? "Si se terminó, poné 0." : valido ? `Usaste ${mm(barra.largoMm - quedaNum!)}.` : `Tiene que ser menos de ${mm(barra.largoMm)}.`}
+      </p>
+      <button disabled={!valido} className="btn w-full text-lg">
+        Guardar
+      </button>
+      {/* Lo que quedó no sirve: sale del stock. El largo, si lo midió, queda como descarte. */}
+      <button name="scrap" value="1" className="btn-secundario w-full">
+        Lo que quedó no sirve: a scrap
+      </button>
+    </FormPlanta>
+  );
+}
+
+/**
+ * Pestaña Barras de la tablet (reunión 23/12): el operario ve todas las barras y anota cuánto quedó de una aunque no
+ * tenga ninguna pieza asignada. No da de alta ni corrige: eso sigue en Stock.
+ */
+export function BarrasOperario({ campos, tipos }: { campos: Record<string, string>; tipos: BarrasParaUsar }) {
+  const [barraId, setBarraId] = useState<string | null>(null);
+  return (
+    <div className="space-y-4">
+      {tipos.map((t) => (
+        <section key={t.id} className="tarjeta p-4 space-y-3">
+          <h2 className="font-semibold text-lg">{t.nombre}</h2>
+          <ul className="space-y-3">
+            {t.barras.map((b) => {
+              const abierta = b.id === barraId;
+              return (
+                <li key={b.id} className={abierta ? "rounded-xl border-2 border-accent p-3 space-y-3" : ""}>
+                  <button
+                    type="button"
+                    aria-expanded={abierta}
+                    onClick={() => setBarraId(abierta ? null : b.id)}
+                    className={abierta ? "w-full flex items-center justify-between min-h-10 text-left" : "btn-secundario w-full min-h-14 justify-between"}
+                  >
+                    <span className="font-mono font-bold">{b.codigo}</span>
+                    <span>{abierta ? "Cancelar" : mm(b.largoMm)}</span>
+                  </button>
+                  {abierta && <CuantoQuedo campos={campos} barra={b} />}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
     </div>
   );
 }

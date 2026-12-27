@@ -46,16 +46,19 @@ export function ConjuntoAccordion({
   conjunto,
   ocultarTerminadas,
   lanzada,
+  cerrada,
 }: {
   otMaquinaId: string;
   conjunto: ConjuntoData;
   ocultarTerminadas: boolean;
   lanzada: boolean;
+  /** Orden terminada o entregada (reunión 23/12): sólo consulta. */
+  cerrada: boolean;
 }) {
   const { otConjuntoId, otConjuntoCodigo, conjuntoNombre, estadoConjunto, filas, piezasParaAgregar, controlesArmado } =
     conjunto;
   // Reunión 20/11: terminado y sin armado OK, se abre solo para que se vea "Control de armado".
-  const [abierto, setAbierto] = useState(estadoConjunto === "en_curso" || (estadoConjunto === "terminada" && !controlesArmado.some((c) => c.resultado === "ok")));
+  const [abierto, setAbierto] = useState(cerrada || estadoConjunto === "en_curso" || (estadoConjunto === "terminada" && !controlesArmado.some((c) => c.resultado === "ok")));
 
   useEffect(() => {
     if (window.location.hash === `#seccion-${otConjuntoId}`) setAbierto(true);
@@ -78,6 +81,7 @@ export function ConjuntoAccordion({
           <span className="font-mono text-xs text-foreground-muted shrink-0">{otConjuntoCodigo}</span>
           <span className="font-medium text-sm truncate">{conjuntoNombre}</span>
         </div>
+        {!cerrada && (
         <div className="flex items-center gap-3 shrink-0">
           {sinEnviar > 0 && <span className="badge-estado badge-pendiente">{sinEnviar} por enviar a producción</span>}
           <div className="hidden sm:flex items-center gap-2 w-28">
@@ -93,6 +97,7 @@ export function ConjuntoAccordion({
           </div>
           <EstadoBadge estado={estadoConjunto} />
         </div>
+        )}
       </button>
 
       {abierto && (
@@ -102,11 +107,15 @@ export function ConjuntoAccordion({
               <tr>
                 <th className="text-left px-4 py-2 font-medium">OT pieza</th>
                 <th className="text-left px-4 py-2 font-medium">Pieza</th>
-                <th className="text-right px-4 py-2 font-medium">Necesaria</th>
-                <th className="text-right px-4 py-2 font-medium">Stock al generar</th>
-                <th className="text-right px-4 py-2 font-medium">A fabricar</th>
-                <th className="text-left px-4 py-2 font-medium">Progreso</th>
-                <th className="text-left px-4 py-2 font-medium">Producción</th>
+                <th className="text-right px-4 py-2 font-medium">{cerrada ? "Cantidad" : "Necesaria"}</th>
+                {!cerrada && (
+                  <>
+                    <th className="text-right px-4 py-2 font-medium">Stock al generar</th>
+                    <th className="text-right px-4 py-2 font-medium">A fabricar</th>
+                    <th className="text-left px-4 py-2 font-medium">Progreso</th>
+                    <th className="text-left px-4 py-2 font-medium">Producción</th>
+                  </>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -119,6 +128,8 @@ export function ConjuntoAccordion({
                   </td>
                   <td className="px-4 py-2.5">{pieza?.nombre ?? otPieza.piezaId}</td>
                   <td className="px-4 py-2.5 text-right tabular-nums">{otPieza.cantidadNecesaria}</td>
+                  {!cerrada && (
+                  <>
                   <td className="px-4 py-2.5 text-right tabular-nums text-foreground-muted">{otPieza.stockAlGenerar}</td>
                   <td className="px-4 py-2.5 text-right">
                     {lanzada ? (
@@ -143,6 +154,8 @@ export function ConjuntoAccordion({
                       {otPieza.enviadaProduccionAt ? "Enviada" : pieza?.tipo === "comprada" || (pasos.length > 0 && pasos.every((p) => p.tipo === "compras")) ? "Se compra" : "Esperando envío"}
                     </span>
                   </td>
+                  </>
+                  )}
                 </tr>
               ))}
               {filasVisibles.length === 0 && (
@@ -155,7 +168,7 @@ export function ConjuntoAccordion({
             </tbody>
           </table>
 
-
+          {!cerrada && (
           <form
             action={agregarPiezaSueltaAction}
             className="flex flex-wrap items-center gap-1.5 px-4 py-2.5 border-t border-border bg-surface-muted/50"
@@ -178,8 +191,10 @@ export function ConjuntoAccordion({
               Agregar
             </button>
           </form>
+          )}
 
-          {estadoConjunto === "terminada" && (
+          {/* Con la orden cerrada, el control se ve en Cierre y entrega. */}
+          {!cerrada && estadoConjunto === "terminada" && (
             <div className="px-4 py-3 border-t border-border bg-surface-muted/30 space-y-3">
               <h3 className="text-xs font-semibold text-foreground-muted uppercase">Control de armado</h3>
               {controlesArmado.length > 0 && (

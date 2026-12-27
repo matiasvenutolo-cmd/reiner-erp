@@ -33,6 +33,8 @@ async function DetalleOrden({ id }: { id: string }) {
   const detalle = await getOtMaquinaDetalle(id);
   if (!detalle) notFound();
   const { otMaquina, clienteNombre, configuracion, conjuntos, estadoCalculado } = detalle;
+  // Reunión 23/12: en una orden cerrada esto es sólo consulta: sin progreso, sin "a fabricar" y sin agregar piezas.
+  const cerrada = otMaquina.estadoProyecto === "terminado" || otMaquina.estadoProyecto === "entregado";
 
   const piezaIds = conjuntos.flatMap((c) => c.piezas.map((p) => p.otPieza.piezaId));
   const [piezasPorId, piezasConfigTodas, procedimientos, otPiezaIdsConRevision] = await Promise.all([
@@ -86,11 +88,11 @@ async function DetalleOrden({ id }: { id: string }) {
   return (
     <div className="space-y-6">
       <PageHeader
-        migas={[{ href: "/proyectos", label: "Órdenes" }, { label: otMaquina.codigo }]}
+        migas={[{ href: "/proyectos", label: "Órdenes" }, { href: `/proyectos/${otMaquina.id}`, label: otMaquina.codigo }, { label: cerrada ? "Detalle de fabricación" : "Detalle" }]}
         titulo={
           <span className="flex flex-wrap items-center gap-2">
             {otMaquina.codigo}
-            <EstadoBadge estado={estadoCalculado} />
+            {cerrada ? <span className="badge-estado bg-verde-bg text-verde-fg">{otMaquina.estadoProyecto === "entregado" ? "Entregada" : "Terminada"}</span> : <EstadoBadge estado={estadoCalculado} />}
             {otMaquina.tipo === "suelta" && (
               <span className="badge-estado bg-surface-muted text-foreground-muted">
                 {otMaquina.alcance === "pieza" ? "Orden de pieza" : "Orden de conjunto"}
@@ -102,14 +104,20 @@ async function DetalleOrden({ id }: { id: string }) {
           .filter(Boolean)
           .join(" · ")}
         acciones={
-          <Link href={`/ot/${otMaquina.id}/que-hace-falta`} className="btn">
-            Ver qué hace falta
-          </Link>
+          cerrada ? (
+            <Link href={`/proyectos/${otMaquina.id}`} className="btn-secundario">
+              ← Cierre y entrega
+            </Link>
+          ) : (
+            <Link href={`/ot/${otMaquina.id}/que-hace-falta`} className="btn">
+              Ver qué hace falta
+            </Link>
+          )
         }
       />
 
       {/* Prueba 1 (05/11): se manda a producción sólo desde Gestión; acá sólo se ve el estado. */}
-      {sinEnviar > 0 && (
+      {!cerrada && sinEnviar > 0 && (
         <div className="bg-accent-soft rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm">
           <span>
             {sinEnviar} pieza{sinEnviar === 1 ? "" : "s"} esperando el envío a producción. Se mandan desde Gestión.
@@ -124,12 +132,12 @@ async function DetalleOrden({ id }: { id: string }) {
         <Metric label="Emitido por" value={otMaquina.emitidoPor ?? "—"} />
         <Metric label="Orden de compra" value={otMaquina.ordenCompra ?? "—"} />
         <Metric label="Plazo de entrega" value={otMaquina.plazoEntrega ?? "—"} />
-        <Metric label="Conjuntos a fabricar" value={String(conjuntosConPiezas.length)} />
+        <Metric label={cerrada ? "Conjuntos" : "Conjuntos a fabricar"} value={String(conjuntosConPiezas.length)} />
       </div>
 
-      <ConjuntosView otMaquinaId={otMaquina.id} conjuntos={conjuntosConPiezas} lanzada={otMaquina.estadoProyecto !== "borrador"} />
+      <ConjuntosView otMaquinaId={otMaquina.id} conjuntos={conjuntosConPiezas} lanzada={otMaquina.estadoProyecto !== "borrador"} cerrada={cerrada} />
 
-      {conjuntosSinFabricar.length > 0 && (
+      {!cerrada && conjuntosSinFabricar.length > 0 && (
         <div className="text-sm">
           <h2 className="text-sm font-semibold mb-2 text-foreground-muted">
             {conjuntosSinFabricar.length} conjunto{conjuntosSinFabricar.length === 1 ? "" : "s"} sin piezas a
@@ -152,7 +160,7 @@ async function DetalleOrden({ id }: { id: string }) {
         </div>
       )}
 
-      {conjuntosVacios.length > 0 && (
+      {!cerrada && conjuntosVacios.length > 0 && (
         <p className="text-xs text-foreground-muted">
           Sin piezas cargadas para esta máquina en Maestros: {conjuntosVacios.map((c) => c.conjunto?.nombre).join(", ")}.
         </p>

@@ -6,7 +6,7 @@ import { puedeEditarMaestros } from "@/lib/permisos";
 import { redirect } from "next/navigation";
 import { plural } from "@/lib/formato";
 import { revalidatePath, revalidateTag } from "@/lib/revalidar";
-import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   otMaquina, planAjuste, asignacionTrabajo, proyectoEvento, proceso, centroTrabajo, feriado, ausencia, montajeConjunto, configuracion,
@@ -667,10 +667,45 @@ export async function retirarArticuloAction(fd: FormData) {
   await getUsuarioDePlanta();
   await correr(`/stock/${t(fd, "vista") || "consumibles"}`, async () => {
     const cant = n(fd, "cantidad") ?? 0;
+    const entra = t(fd, "mov") === "ingreso";
     const [a] = await db.select().from(articuloStock).where(eq(articuloStock.id, t(fd, "id")));
-    if (!a || cant <= 0 || cant > a.cantidad) throw new Error("Cantidad inválida.");
-    await db.update(articuloStock).set({ cantidad: a.cantidad - cant }).where(eq(articuloStock.id, a.id));
-    return `Retiro registrado: ${cant} ${a.unidad} de ${a.nombre}.`;
+    if (!a || !(cant > 0) || (!entra && cant > a.cantidad)) throw new Error("Cantidad inválida.");
+    await db.update(articuloStock).set({ cantidad: a.cantidad + (entra ? cant : -cant) }).where(eq(articuloStock.id, a.id));
+    return `${entra ? "Ingreso registrado" : "Retiro registrado"}: ${cant} ${a.unidad} de ${a.nombre}.`;
+  });
+}
+
+/** Reunión 23/12: alta de un material que no es barra redonda (fundición, chapa, tubo), con su medida y, si es específico, su pieza. */
+export async function crearMaterialAction(fd: FormData) {
+  const u = await getUsuarioDePlanta();
+  await correr("/stock/materia-prima", async () => {
+    if (u.rol === "operario") throw new Error("No autorizado.");
+    const nombre = t(fd, "nombre").replace(/\s+/g, " ");
+    const medida = t(fd, "medida").replace(/\s+/g, " ") || null;
+    const codigo = t(fd, "pieza").split(" — ")[0].trim();
+    const cantidad = n(fd, "cantidad") ?? 0;
+    const minimo = n(fd, "minimo") ?? 0;
+    if (!nombre) throw new Error("Falta el material.");
+    if (!(cantidad >= 0) || !(minimo >= 0)) throw new Error("La cantidad y el mínimo van en números, 0 o más.");
+    const [p] = codigo ? await db.select({ id: pieza.id }).from(pieza).where(and(eq(pieza.codigo, codigo), isNull(pieza.versionDe))).limit(1) : [];
+    if (codigo && !p) throw new Error(`No existe una pieza con el código ${codigo}. Elegila de la lista.`);
+    const iguales = await db.select().from(articuloStock).where(and(eq(articuloStock.tipo, "materia_prima"), isNull(articuloStock.otPiezaId)));
+    if (iguales.some((a) => a.nombre.toLowerCase() === nombre.toLowerCase() && (a.medida ?? "").toLowerCase() === (medida ?? "").toLowerCase() && a.piezaId === (p?.id ?? null))) throw new Error("Ese material con esa medida ya está en la lista: sumale con Ingresar.");
+    await db.insert(articuloStock).values({ tipo: "materia_prima", nombre, medida, unidad: t(fd, "unidad") || "u.", cantidad, minimo, ubicacion: t(fd, "ubicacion") || null, piezaId: p?.id ?? null });
+    return `Material agregado: ${nombre}${medida ? ` ${medida}` : ""}.`;
+  });
+}
+
+/** Sacar de la lista un material cargado de más: sólo si no queda nada. */
+export async function quitarMaterialAction(fd: FormData) {
+  const u = await getUsuarioDePlanta();
+  await correr("/stock/materia-prima", async () => {
+    if (u.rol === "operario") throw new Error("No autorizado.");
+    const [a] = await db.select().from(articuloStock).where(and(eq(articuloStock.id, t(fd, "id")), eq(articuloStock.tipo, "materia_prima")));
+    if (!a) throw new Error("Ese material ya no está en la lista.");
+    if (a.cantidad > 0 || a.otPiezaId) throw new Error("Todavía hay stock de ese material: retiralo primero.");
+    await db.delete(articuloStock).where(eq(articuloStock.id, a.id));
+    return `${a.nombre} quitado de la lista.`;
   });
 }
 

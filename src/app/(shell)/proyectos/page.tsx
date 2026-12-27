@@ -3,11 +3,11 @@ import { Suspense } from "react";
 import { EsqueletoBloques } from "@/components/ui/EsqueletoBloques";
 import { hoyISO } from "@/lib/fecha";
 import { db } from "@/lib/db/client";
-import { otMaquina, configuracion, cliente, conjunto, pieza } from "@/lib/db/schema";
+import { otMaquina, configuracion, cliente, conjunto, pieza, controlArmado, otConjunto } from "@/lib/db/schema";
 import { listarBorradores } from "@/lib/data/que-hace-falta";
 import { descartarBorradorAction } from "@/app/actions/borrador";
 import { ConfirmarBoton } from "@/components/ui/ConfirmarBoton";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, inArray, max } from "drizzle-orm";
 import { getPlan } from "@/lib/planning/datos";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Etiqueta } from "@/components/ui/Etiqueta";
@@ -144,7 +144,26 @@ async function OrdenesDelPlan({ todos }: { todos: { m: typeof otMaquina.$inferSe
   const planDe = new Map(plan.resultado.proyectos.map((p) => [p.id, p]));
   const activos = todos.filter((x) => planDe.has(x.m.id));
   const paraActivar = todos.filter((x) => !planDe.has(x.m.id) && ["borrador", "pausado", "activo"].includes(x.m.estadoProyecto));
-  const cerrados = todos.filter((x) => ["terminado", "entregado"].includes(x.m.estadoProyecto));
+  // Reunión 23/12: por fecha de cierre, la última arriba. Las cerradas antes del 03/12 no la tienen guardada en la
+  // orden: sale de su último control final.
+  const otras = todos.filter((x) => ["terminado", "entregado"].includes(x.m.estadoProyecto));
+  const sinFecha = otras.filter((x) => !x.m.listaPartesAt).map((x) => x.m.id);
+  const deControl = new Map(
+    sinFecha.length
+      ? (
+          await db
+            .select({ id: otConjunto.otMaquinaId, fecha: max(controlArmado.fecha) })
+            .from(controlArmado)
+            .innerJoin(otConjunto, eq(otConjunto.id, controlArmado.otConjuntoId))
+            .where(inArray(otConjunto.otMaquinaId, sinFecha))
+            .groupBy(otConjunto.otMaquinaId)
+        ).map((f) => [f.id, f.fecha])
+      : [],
+  );
+  const cerrados = otras
+    .map((x) => ({ ...x, cierre: x.m.listaPartesAt ?? deControl.get(x.m.id) ?? null }))
+    .sort((a, b) => (b.cierre?.getTime() ?? 0) - (a.cierre?.getTime() ?? 0));
+  const dia = (d: Date) => d.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Argentina/Buenos_Aires" });
   return (
     <div className="space-y-8">
       {paraActivar.length > 0 && (
@@ -198,11 +217,18 @@ async function OrdenesDelPlan({ todos }: { todos: { m: typeof otMaquina.$inferSe
           <summary className="cursor-pointer text-sm font-semibold">Terminados y entregados ({plural(cerrados.length, "orden", "órdenes")})</summary>
           <ul className="mt-2 divide-y divide-border text-sm">
             {cerrados.map((x) => (
-              <li key={x.m.id} className="py-2 flex justify-between gap-2">
-                <Link href={`/ot/${x.m.id}`} className="hover:text-accent hover:underline">
-                  {x.cliente ?? x.config} · {x.m.codigo}
+              <li key={x.m.id} className="py-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                <Link href={`/proyectos/${x.m.id}`} className="font-medium hover:text-accent hover:underline">
+                  {[x.m.destino === "stock" ? "Para stock" : (x.cliente ?? x.config), x.m.codigo].filter(Boolean).join(" · ")}
                 </Link>
-                <span className="text-foreground-muted">{x.m.estadoProyecto === "entregado" ? "Entregado" : "Terminado"}</span>
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-foreground-muted">
+                  <span className="tabular-nums">Cerrada el {x.cierre ? dia(x.cierre) : "—"}</span>
+                  {x.m.estadoProyecto === "entregado" ? (
+                    <span className="badge-estado bg-verde text-white">Entregada{x.m.entregadaAt ? ` el ${x.m.entregadaAt.split("-").reverse().join("/")}` : ""}</span>
+                  ) : (
+                    <span className="badge-estado bg-verde-bg text-verde-fg">Terminada</span>
+                  )}
+                </span>
               </li>
             ))}
           </ul>

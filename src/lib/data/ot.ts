@@ -7,6 +7,7 @@
  * pieza cuando esa propuesta es mayor a cero — igual que la macro real,
  * que exige `Cant a Fab > 0`. La cantidad queda siempre editable.
  */
+import { gruposDeEleccion, piezasFijas } from "@/lib/eleccion";
 import { siguienteCodigoSuelta } from "./codigos";
 import { ordenNoArchivada } from "./archivo";
 import { controlaMateriaPrima, pasosQueBloquean } from "./materia-prima";
@@ -233,7 +234,8 @@ export async function generarOtMaquina(input: NuevaOtMaquinaInput): Promise<stri
     getConjuntos(configuracion.modeloId),
     getConjuntos(),
     // Comentarios 11/12: las opcionales no entran salvo que se elijan (eso se hace en el asistente de Nueva orden).
-    getPiezasPorConfiguracion(configuracion.id).then((ps) => ps.filter((p) => !p.opcional)),
+    // Reunión 23/12: ni los conjuntos opcionales ni las opciones de un grupo de selección.
+    getPiezasPorConfiguracion(configuracion.id).then((ps) => piezasFijas(ps)),
   ]);
   // Además de los conjuntos vinculados al modelo, todo conjunto que tenga
   // piezas en la lista de esta configuración: la migración del Excel dejó
@@ -385,7 +387,9 @@ export async function generarOrdenSuelta(input: NuevaOrdenSueltaInput): Promise<
       estado: "pendiente",
     });
   } else {
-    const piezasDelConjunto = piezasConfig.filter((p) => p.conjuntoId === conjuntoIdFinal && !p.opcional);
+    const delConjunto = piezasConfig.filter((p) => p.conjuntoId === conjuntoIdFinal);
+    if (gruposDeEleccion(delConjunto).length) throw new Error("Este conjunto tiene piezas para elegir: armá la orden desde «Generar orden».");
+    const piezasDelConjunto = piezasFijas(delConjunto, { conConjuntosOpcionales: true });
     const piezasAInsertar: (typeof otPieza.$inferInsert)[] = [];
     let seq = 0;
     const cobertura = input.paraStock
@@ -416,6 +420,12 @@ export async function generarOrdenSuelta(input: NuevaOrdenSueltaInput): Promise<
   return nuevaOt.id;
 }
 
+/** Reunión 23/12: a una orden terminada o entregada no se le agregan piezas. */
+async function exigirOrdenAbierta(otMaquinaId: string): Promise<void> {
+  const [m] = await db.select({ estado: otMaquina.estadoProyecto }).from(otMaquina).where(eq(otMaquina.id, otMaquinaId));
+  if (m?.estado === "terminado" || m?.estado === "entregado") throw new Error("La orden ya está cerrada: no se le agregan piezas.");
+}
+
 /**
  * Vuelve a correr la explosión de piezas de un conjunto que quedó sin
  * fabricar (el `ot_conjunto` ya existe desde que se generó la OT de máquina
@@ -428,6 +438,7 @@ export async function generarOrdenSuelta(input: NuevaOrdenSueltaInput): Promise<
 export async function completarOtConjunto(otConjuntoId: string): Promise<number> {
   const [otc] = await db.select().from(otConjunto).where(eq(otConjunto.id, otConjuntoId));
   if (!otc) throw new Error("OT de conjunto inexistente.");
+  await exigirOrdenAbierta(otc.otMaquinaId);
 
   const existentes = await db.select({ id: otPieza.id }).from(otPieza).where(eq(otPieza.otConjuntoId, otConjuntoId));
   if (existentes.length > 0) {
@@ -437,7 +448,8 @@ export async function completarOtConjunto(otConjuntoId: string): Promise<number>
   const [maquina] = await db.select().from(otMaquina).where(eq(otMaquina.id, otc.otMaquinaId));
   if (!maquina) throw new Error("OT de máquina inexistente.");
 
-  const piezasConfig = maquina.configuracionId ? (await getPiezasPorConfiguracion(maquina.configuracionId)).filter((p) => p.conjuntoId === otc.conjuntoId && !p.opcional) : [];
+  const delConjunto = maquina.configuracionId ? (await getPiezasPorConfiguracion(maquina.configuracionId)).filter((p) => p.conjuntoId === otc.conjuntoId) : [];
+  const piezasConfig = piezasFijas(delConjunto, { conConjuntosOpcionales: true });
   const piezasAInsertar: (typeof otPieza.$inferInsert)[] = [];
   let seq = 0;
   const cobertura = await reservarStockLibre({
@@ -471,6 +483,7 @@ export async function completarOtConjunto(otConjuntoId: string): Promise<number>
 export async function generarOtPiezaSuelta(input: { otConjuntoId: string; piezaId: string; cantidadAFabricar: number }): Promise<string> {
   const [otc] = await db.select().from(otConjunto).where(eq(otConjunto.id, input.otConjuntoId));
   if (!otc) throw new Error("OT de conjunto inexistente.");
+  await exigirOrdenAbierta(otc.otMaquinaId);
 
   const piezasExistentes = await db.select({ id: otPieza.id }).from(otPieza).where(eq(otPieza.otConjuntoId, input.otConjuntoId));
   const stockDisponible = await getStockDisponible(input.piezaId);

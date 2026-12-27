@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { asc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { configuracion, conjunto, pieza, piezaConfiguracion, cliente, montajeConjunto } from "@/lib/db/schema";
+import { configuracion, conjunto, pieza, piezaConfiguracion, grupoSeleccion, cliente, montajeConjunto } from "@/lib/db/schema";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Aviso } from "@/components/ui/Aviso";
 import { ConfirmarBoton } from "@/components/ui/ConfirmarBoton";
@@ -121,11 +121,16 @@ export default async function GenerarOrdenPage({
           variante: pieza.variante,
           material: pieza.material,
           opcional: piezaConfiguracion.opcional,
+          // Reunión 23/12: grupos de selección y conjuntos opcionales.
+          grupoId: pieza.grupoId,
+          grupoNombre: grupoSeleccion.nombre,
+          conjuntoOpcional: conjunto.opcional,
           archivada: sql<boolean>`${piezaConfiguracion.archivadaAt} is not null`,
         })
         .from(piezaConfiguracion)
         .innerJoin(pieza, eq(pieza.id, piezaConfiguracion.piezaId))
         .innerJoin(conjunto, eq(conjunto.id, pieza.conjuntoId))
+        .leftJoin(grupoSeleccion, eq(grupoSeleccion.id, pieza.grupoId))
         .orderBy(asc(conjunto.codigo), asc(pieza.nombre)),
       db.select({ id: cliente.id, nombre: cliente.razonSocial }).from(cliente).orderBy(cliente.razonSocial),
       db.select({ cfg: montajeConjunto.configuracionId, orden: montajeConjunto.orden, codigo: conjunto.codigo, nombre: conjunto.nombre }).from(montajeConjunto).innerJoin(conjunto, eq(conjunto.id, montajeConjunto.conjuntoId)),
@@ -157,6 +162,9 @@ export default async function GenerarOrdenPage({
         variante: r.variante,
         material: r.material,
         opcional: r.opcional,
+        grupoId: r.grupoId,
+        grupoNombre: r.grupoNombre,
+        conjuntoOpcional: r.conjuntoOpcional,
         archivada: r.archivada,
       });
     // Prefill desde "Fabricar para stock" (ficha de stock) o la alerta de mínimo.

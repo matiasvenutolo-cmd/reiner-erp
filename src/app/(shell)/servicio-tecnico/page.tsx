@@ -21,7 +21,7 @@ export default async function TableroServicioPage({ searchParams }: { searchPara
   const urgentes = t.pendientes.filter((p) => p.prioridad === "urgente");
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-10">
       <PageHeader
         titulo="Servicio técnico"
         descripcion="Qué máquina está comprometida y por qué, qué servicio vence y qué quedó para seguir. Se arma solo con los informes y los pendientes."
@@ -49,7 +49,7 @@ export default async function TableroServicioPage({ searchParams }: { searchPara
       {/* Semáforo del parque: cuántas máquinas en cada nivel, en una barra. */}
       <section id="maquinas" className="scroll-mt-20">
         <div className="flex flex-wrap items-end justify-between gap-2 mb-2">
-          <h2 className="text-sm font-semibold">Estado de las máquinas</h2>
+          <h2 className="text-xl font-bold">Estado de las máquinas</h2>
           <div className="flex flex-wrap gap-3 text-xs text-foreground-muted">
             {(["critica", "comprometida", "atencion", "normal"] as Nivel[]).map((n) => (
               <span key={n} className="inline-flex items-center gap-1.5">
@@ -76,10 +76,10 @@ export default async function TableroServicioPage({ searchParams }: { searchPara
               <div key={m.id} className={`tarjeta franja ${COLOR_NIVEL[m.semaforo.nivel].borde} p-4`}>
                 <div className="flex items-start justify-between gap-2 mb-2">
                   <div className="min-w-0">
-                    <Link href={`/servicio-tecnico/maquinas/${m.id}`} className="font-semibold hover:underline">
+                    <Link href={`/servicio-tecnico/maquinas/${m.id}`} className="text-lg font-bold leading-tight hover:underline">
                       {m.nombre}
                     </Link>
-                    <p className="text-xs text-foreground-muted">{m.clienteNombre}</p>
+                    <p className="text-sm text-foreground-muted">{m.clienteNombre}</p>
                   </div>
                   <BadgeNivel nivel={m.semaforo.nivel} />
                 </div>
@@ -105,8 +105,8 @@ export default async function TableroServicioPage({ searchParams }: { searchPara
       </section>
 
       <section id="visitas" className="scroll-mt-20">
-        <h2 className="text-sm font-semibold mb-1">Próximas visitas</h2>
-        <p className="text-xs text-foreground-muted mb-2">Servicios vencidos y los que vencen en los próximos 30 días, según la frecuencia contratada de cada máquina.</p>
+        <h2 className="text-xl font-bold mb-1">Próximas visitas</h2>
+        <p className="text-sm text-foreground-muted mb-3">Servicios vencidos y los que vencen en los próximos 30 días, según la frecuencia contratada de cada máquina.</p>
         {t.visitas.length === 0 ? (
           <Vacio>No vence ningún servicio en los próximos 30 días.</Vacio>
         ) : (
@@ -154,8 +154,8 @@ export default async function TableroServicioPage({ searchParams }: { searchPara
       </section>
 
       <section id="seguimiento" className="scroll-mt-20">
-        <h2 className="text-sm font-semibold mb-1">Para hacer seguimiento</h2>
-        <p className="text-xs text-foreground-muted mb-2">
+        <h2 className="text-xl font-bold mb-1">Para hacer seguimiento</h2>
+        <p className="text-sm text-foreground-muted mb-3">
           Hallazgos urgentes y recordatorios vencidos o de los próximos 15 días. Para que algo aparezca acá en una fecha, tocá «Avisarme» en el pendiente o agregá un recordatorio desde la hoja de vida.
         </p>
         {t.recordatorios.length === 0 ? (
@@ -180,7 +180,7 @@ export default async function TableroServicioPage({ searchParams }: { searchPara
       </section>
 
       <section id="borradores" className="scroll-mt-20">
-        <h2 className="text-sm font-semibold mb-2">Informes sin cerrar</h2>
+        <h2 className="text-xl font-bold mb-2">Informes sin cerrar</h2>
         {t.borradores.length === 0 ? (
           <Vacio>No hay informes a medio cargar.</Vacio>
         ) : (
@@ -219,7 +219,7 @@ function Tarjeta({ valor, label, href, color }: { valor: number; label: string; 
   return (
     <a href={href} className={`tarjeta ${estilo} p-4 hover:border-accent transition-colors`}>
       <div className={`text-3xl font-semibold tabular-nums ${texto}`}>{valor}</div>
-      <div className="text-xs text-foreground-muted mt-0.5">{label}</div>
+      <div className="text-sm font-medium mt-0.5">{label}</div>
     </a>
   );
 }

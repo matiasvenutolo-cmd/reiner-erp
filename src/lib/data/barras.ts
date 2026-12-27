@@ -27,6 +27,9 @@ export async function getTiposBarra(): Promise<TipoConBarras[]> {
 
 export const getBarrasBajoReorden = async () => (await getTiposBarra()).filter((t) => t.bajo);
 
+/** Qué es una barra con ese largo: disponible, recorte (hasta el mínimo del tipo, inclusive) o terminada. */
+export const estadoConLargo = (largoMm: number, recorteMinMm: number): "disponible" | "scrap" | "agotada" => (largoMm === 0 ? "agotada" : largoMm <= recorteMinMm ? "scrap" : "disponible");
+
 const enteroMm = (n: number, que: string) => {
   if (!Number.isFinite(n) || n < 0) throw new Error(`Cargá ${que} en milímetros.`);
   return Math.round(n);
@@ -89,8 +92,8 @@ export async function usarBarra(d: { barraId: string; vistoMm: number; quedaMm: 
     const queda = d.quedaMm == null ? null : enteroMm(d.quedaMm, "cuánto quedó");
     if (queda != null && (d.scrap ? queda > b.largoMm : queda >= b.largoMm)) throw new Error(`No puede quedar eso: la barra ${b.codigo} tenía ${b.largoMm} mm.`);
     const [tipo] = await tx.select().from(barraTipo).where(eq(barraTipo.id, b.tipoId));
-    const esRecorte = !d.scrap && queda! > 0 && queda! <= tipo.recorteMinMm;
-    const estado = d.scrap || esRecorte ? "scrap" : queda === 0 ? "agotada" : "disponible";
+    const estado = d.scrap ? "scrap" : estadoConLargo(queda!, tipo.recorteMinMm);
+    const esRecorte = !d.scrap && estado === "scrap";
     const despues = estado === "disponible" ? queda! : 0;
     await tx.update(barra).set({ largoMm: despues, estado }).where(eq(barra.id, b.id));
     await tx.insert(barraMovimiento).values({
@@ -108,17 +111,24 @@ export async function usarBarra(d: { barraId: string; vistoMm: number; quedaMm: 
   });
 }
 
-/** Corregir el largo desde Stock (conteo físico o error de carga). */
+/**
+ * Corregir el largo desde Stock (conteo físico o error de carga). Reunión 23/12: vale la misma regla que en la tablet,
+ * si lo que queda es recorte la barra sale del stock (se puede deshacer desde los últimos movimientos).
+ */
 export async function corregirBarra(d: { barraId: string; largoMm: number; usuarioId: string }): Promise<string> {
   const largo = enteroMm(d.largoMm, "el largo");
   return db.transaction(async (tx) => {
     const [b] = await tx.select().from(barra).where(eq(barra.id, d.barraId)).for("update");
     if (!b || b.estado !== "disponible") throw new Error("Esa barra ya no está en stock.");
-    if (largo < 1 || largo > LARGO_MAX) throw new Error(`El largo va en milímetros, entre 1 y ${LARGO_MAX}.`);
-    if (largo === b.largoMm) return "No había cambios.";
-    await tx.update(barra).set({ largoMm: largo }).where(eq(barra.id, b.id));
-    await tx.insert(barraMovimiento).values({ barraId: b.id, tipo: "correccion", largoAntesMm: b.largoMm, largoDespuesMm: largo, usuarioId: d.usuarioId });
-    return `Barra ${b.codigo}: largo corregido a ${largo} mm.`;
+    if (largo > LARGO_MAX) throw new Error(`El largo va en milímetros, hasta ${LARGO_MAX}.`);
+    const [tipo] = await tx.select().from(barraTipo).where(eq(barraTipo.id, b.tipoId));
+    const estado = estadoConLargo(largo, tipo.recorteMinMm);
+    if (largo === b.largoMm && estado === "disponible") return "No había cambios.";
+    const despues = estado === "disponible" ? largo : 0;
+    await tx.update(barra).set({ largoMm: despues, estado }).where(eq(barra.id, b.id));
+    await tx.insert(barraMovimiento).values({ barraId: b.id, tipo: "correccion", largoAntesMm: b.largoMm, largoDespuesMm: despues, descarteMm: estado === "scrap" ? largo : null, usuarioId: d.usuarioId });
+    if (estado === "scrap") return `Barra ${b.codigo}: con ${largo} mm es recorte (hasta ${tipo.recorteMinMm} mm) y salió del stock. Si fue un error, deshacelo en Últimos movimientos de barras.`;
+    return estado === "agotada" ? `Barra ${b.codigo} terminada: salió del stock.` : `Barra ${b.codigo}: largo corregido a ${largo} mm.`;
   });
 }
 

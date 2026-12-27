@@ -155,7 +155,7 @@ export async function decidirCambio(avisoId: string, decision: "aplicar" | "mant
 /** Versiones guardadas de una pieza (la más nueva primero), con las órdenes que siguen con cada una. */
 export async function getVersionesGuardadas(piezaId: string) {
   const versiones = await db
-    .select({ id: pieza.id, revision: pieza.revision, material: pieza.material, numeroPlano: pieza.numeroPlano, cuando: pieza.versionAt, motivo: pieza.versionMotivo })
+    .select({ id: pieza.id, codigo: pieza.codigo, revision: pieza.revision, material: pieza.material, numeroPlano: pieza.numeroPlano, cuando: pieza.versionAt, motivo: pieza.versionMotivo })
     .from(pieza)
     .where(and(eq(pieza.versionDe, piezaId), isNotNull(pieza.versionAt)))
     .orderBy(sql`${pieza.versionAt} desc`);

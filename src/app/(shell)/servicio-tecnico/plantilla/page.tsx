@@ -17,8 +17,8 @@ const NIVEL = ["", "1 · mensual", "2 · trimestral", "3 · anual"];
  * Plantilla maestra de checklist (18/12). Editar un ítem no cambia los informes ya creados: cada informe guarda
  * los ítems con los que se armó. Acá se cargan también las tolerancias de metrología.
  */
-export default async function PlantillaPage({ searchParams }: { searchParams: Promise<{ seccion?: string; ok?: string; error?: string }> }) {
-  const { seccion: s, ok, error } = await searchParams;
+export default async function PlantillaPage({ searchParams }: { searchParams: Promise<{ seccion?: string; grupo?: string; ok?: string; error?: string }> }) {
+  const { seccion: s, grupo: grupoNuevo, ok, error } = await searchParams;
   const seccion = SECCIONES.find((x) => x.id === s) ?? SECCIONES[0];
   const items = (await getPlantilla(true)).filter((i) => i.seccion === seccion.id);
   const grupos = [...new Set(items.map((i) => i.grupo))];
@@ -41,10 +41,56 @@ export default async function PlantillaPage({ searchParams }: { searchParams: Pr
         ))}
       </div>
 
+      {/* Reunión 23/12: arriba y como botón; al pie nadie lo encontraba. Se abre solo si vino de "Agregar acá". */}
+      <details key={`${seccion.id}-${grupoNuevo ?? ""}`} id="agregar" open={!!grupoNuevo} className="mb-4 scroll-mt-20">
+        <summary className="btn cursor-pointer list-none">+ Agregar ítem a {seccion.label}</summary>
+        <form action={agregarItemAction} className="tarjeta p-4 mt-3 grid gap-3 sm:grid-cols-2">
+          <input type="hidden" name="seccion" value={seccion.id} />
+          <input type="hidden" name="tipoRespuesta" value={seccion.respuesta} />
+          <div className="sm:col-span-2">
+            <label className="etiqueta" htmlFor="nuevo-texto">Qué se controla *</label>
+            <input id="nuevo-texto" name="texto" required className="input w-full" />
+          </div>
+          <div>
+            <label className="etiqueta" htmlFor="nuevo-grupo">Grupo *</label>
+            <input id="nuevo-grupo" name="grupo" list="grupos-plantilla" required defaultValue={grupoNuevo ?? ""} placeholder="Elegí uno o escribí uno nuevo" className="input w-full" autoComplete="off" />
+            <datalist id="grupos-plantilla">
+              {grupos.map((g) => (
+                <option key={g} value={g} />
+              ))}
+            </datalist>
+          </div>
+          <div>
+            <label className="etiqueta" htmlFor="nuevo-nivel">Nivel</label>
+            <select id="nuevo-nivel" name="nivel" className="input w-full">
+              {[1, 2, 3].map((n) => (
+                <option key={n} value={n}>
+                  {NIVEL[n]}
+                </option>
+              ))}
+            </select>
+          </div>
+          {seccion.id === "metrologia" && (
+            <div>
+              <label className="etiqueta" htmlFor="nuevo-tol">Tolerancia</label>
+              <input id="nuevo-tol" name="tolerancia" placeholder="Ej.: 13,0 a 14,5 mm" className="input w-full" />
+            </div>
+          )}
+          <div className="sm:col-span-2 flex justify-end">
+            <button className="btn">Agregar ítem</button>
+          </div>
+        </form>
+      </details>
+
       <div className="space-y-4">
         {grupos.map((g) => (
           <section key={g} className="tarjeta overflow-hidden">
-            <h2 className="text-sm font-semibold px-4 py-2.5 bg-surface-muted border-b border-border">{g}</h2>
+            <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-surface-muted border-b border-border">
+              <h2 className="font-semibold">{g}</h2>
+              <Link href={`/servicio-tecnico/plantilla?seccion=${seccion.id}&grupo=${encodeURIComponent(g)}#agregar`} className="text-sm text-accent hover:underline whitespace-nowrap">
+                + Agregar acá
+              </Link>
+            </div>
             <ul>
               {items
                 .filter((i) => i.grupo === g)
@@ -114,36 +160,6 @@ export default async function PlantillaPage({ searchParams }: { searchParams: Pr
           </section>
         ))}
 
-        <details className="tarjeta p-4">
-          <summary className="text-sm text-accent cursor-pointer">+ Agregar ítem a {seccion.label}</summary>
-          <form action={agregarItemAction} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end mt-3">
-            <input type="hidden" name="seccion" value={seccion.id} />
-            <input type="hidden" name="tipoRespuesta" value={seccion.respuesta} />
-            <div>
-              <label className="etiqueta" htmlFor="nuevo-grupo">Grupo</label>
-              <select id="nuevo-grupo" name="grupo" className="input w-full">
-                {grupos.map((g) => (
-                  <option key={g}>{g}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="etiqueta" htmlFor="nuevo-texto">Texto</label>
-              <input id="nuevo-texto" name="texto" required className="input w-full" />
-            </div>
-            <div>
-              <label className="etiqueta" htmlFor="nuevo-nivel">Nivel</label>
-              <select id="nuevo-nivel" name="nivel" className="input">
-                {[1, 2, 3].map((n) => (
-                  <option key={n} value={n}>
-                    {NIVEL[n]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <button className="btn">Agregar</button>
-          </form>
-        </details>
       </div>
     </div>
   );

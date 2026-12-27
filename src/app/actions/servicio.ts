@@ -157,7 +157,7 @@ export async function actualizarItemAction(fd: FormData) {
 
 export async function agregarItemAction(fd: FormData) {
   await correr(fd, `/servicio-tecnico/plantilla?seccion=${t(fd, "seccion")}`, async () => {
-    await agregarItem({ seccion: t(fd, "seccion"), grupo: t(fd, "grupo"), texto: t(fd, "texto"), nivel: Number(t(fd, "nivel")), tipoRespuesta: t(fd, "tipoRespuesta") });
+    await agregarItem({ seccion: t(fd, "seccion"), grupo: t(fd, "grupo"), texto: t(fd, "texto"), nivel: Number(t(fd, "nivel")), tipoRespuesta: t(fd, "tipoRespuesta"), tolerancia: t(fd, "tolerancia") });
     return "Ítem agregado a la plantilla.";
   });
 }

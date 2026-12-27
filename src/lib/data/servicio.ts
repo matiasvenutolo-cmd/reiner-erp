@@ -49,19 +49,28 @@ export async function actualizarItem(id: string, c: { texto: string; nivel: numb
   await db.update(stItem).set({ ...c, texto: c.texto.trim(), tolerancia: c.tolerancia.trim(), updatedAt: new Date() }).where(eq(stItem.id, id));
 }
 
-export async function agregarItem(c: { seccion: string; grupo: string; texto: string; nivel: number; tipoRespuesta: string }) {
-  if (!c.texto.trim()) throw new Error("El ítem necesita un texto.");
+export async function agregarItem(c: { seccion: string; grupo: string; texto: string; nivel: number; tipoRespuesta: string; tolerancia: string }) {
+  const texto = c.texto.trim();
+  if (!texto) throw new Error("El ítem necesita un texto.");
+  if (!["diagnostico", "metrologia", "servicio"].includes(c.seccion)) throw new Error("Esa plantilla no existe.");
+  if (![1, 2, 3].includes(c.nivel)) throw new Error("Elegí el nivel del ítem.");
+  const escrito = c.grupo.trim().replace(/\s+/g, " ");
+  if (!escrito) throw new Error("Elegí un grupo o escribí uno nuevo.");
   const pref = c.seccion === "diagnostico" ? "DIA" : c.seccion === "metrologia" ? "MET" : "SER";
-  const [{ maxOrden, maxNum }] = await db
-    .select({
-      maxOrden: sql<number>`coalesce(max(${stItem.orden}) filter (where ${stItem.grupo} = ${c.grupo}), max(${stItem.orden}))::int`,
-      maxNum: sql<number>`coalesce(max(substring(${stItem.id} from 5)::int), 0)::int`,
-    })
-    .from(stItem);
-  const orden = Number(maxOrden) + 1;
-  // Corre el resto para que el ítem nuevo quede al final de su grupo.
-  await db.update(stItem).set({ orden: sql`${stItem.orden} + 1` }).where(sql`${stItem.orden} >= ${orden}`);
-  await db.insert(stItem).values({ id: `${pref}-${String(Number(maxNum) + 1).padStart(3, "0")}`, seccion: c.seccion, grupo: c.grupo, nivel: c.nivel, texto: c.texto.trim(), tipoRespuesta: c.tipoRespuesta, orden });
+  await db.transaction(async (tx) => {
+    // Dos altas a la vez no pueden tomar el mismo número.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('st_item'))`);
+    const items = await tx.select({ id: stItem.id, seccion: stItem.seccion, grupo: stItem.grupo, orden: stItem.orden }).from(stItem);
+    const deLaSeccion = items.filter((i) => i.seccion === c.seccion);
+    // El mismo grupo escrito con otra mayúscula es el mismo grupo; uno nuevo va al final de su plantilla.
+    const grupo = deLaSeccion.find((i) => i.grupo.toLowerCase() === escrito.toLowerCase())?.grupo ?? escrito;
+    const delGrupo = deLaSeccion.filter((i) => i.grupo === grupo);
+    const base = delGrupo.length ? delGrupo : deLaSeccion.length ? deLaSeccion : items;
+    const orden = Math.max(0, ...base.map((i) => i.orden)) + 1;
+    const num = Math.max(0, ...items.map((i) => Number(i.id.slice(4)) || 0)) + 1;
+    await tx.update(stItem).set({ orden: sql`${stItem.orden} + 1` }).where(sql`${stItem.orden} >= ${orden}`);
+    await tx.insert(stItem).values({ id: `${pref}-${String(num).padStart(3, "0")}`, seccion: c.seccion, grupo, nivel: c.nivel, texto, tipoRespuesta: c.tipoRespuesta, orden, ...(c.tolerancia ? { tolerancia: c.tolerancia } : {}) });
+  });
 }
 
 // ── Máquinas ─────────────────────────────────────────────────────────────────

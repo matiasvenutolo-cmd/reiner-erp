@@ -235,10 +235,15 @@ body {
 .btn:disabled, .btn-secundario:disabled, .btn-texto:disabled, .btn-peligro:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-sm { min-height: 2.25rem; padding: 0.3rem 0.7rem; font-size: 0.8125rem; }
 
-.tarjeta { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radio-tarjeta); box-shadow: var(--sombra-tarjeta); }
+/* En la capa de componentes: así un color de estado (bg-…, border-…) puesto en la tarjeta le gana al borde y fondo base. */
+@layer components {
+  .tarjeta { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radio-tarjeta); box-shadow: var(--sombra-tarjeta); }
+}
 
 /* Franja de estado de 4 px a la izquierda: el color de estado nunca pinta todo el fondo. */
-.franja { border-left-width: 4px; }
+@layer components {
+  .franja { border-left-width: 4px; }
+}
 
 /* Encabezados de tabla en un solo estilo (§4.8): sin mayúsculas, gris oscuro, 13 px. */
 thead th { font-size: 0.8125rem; font-weight: 500; color: var(--foreground-muted); text-transform: none; letter-spacing: normal; }

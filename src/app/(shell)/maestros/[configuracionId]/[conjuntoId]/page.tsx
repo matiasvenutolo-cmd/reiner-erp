@@ -14,8 +14,17 @@ import {
   renombrarConjuntoAction,
   marcarOpcionalAction,
   quitarPiezaDeConfiguracionAction,
+  marcarConjuntoOpcionalAction,
+  crearGrupoAction,
+  renombrarGrupoAction,
+  eliminarGrupoAction,
+  ponerEnGrupoAction,
 } from "@/app/actions/maestros";
 import { ConfirmarBoton } from "@/components/ui/ConfirmarBoton";
+import { getGruposDeConjunto } from "@/lib/data/ingenieria";
+import { modeloCompleto, textoModelo } from "@/lib/modelo-pieza";
+import { CamposModelo } from "@/components/ingenieria/CamposModelo";
+import { CompletarModelos } from "@/components/ingenieria/CompletarModelos";
 
 /** Piezas de un conjunto, dentro de UNA máquina puntual (Release 3,
  * devolución del cliente): antes se mezclaban piezas de RD y PS en la misma
@@ -34,7 +43,13 @@ export default async function ConjuntoDeMaquinaPage({
   const editable = puedeEditarMaestros(usuario.rol);
   if (!configuracion || !conjunto) notFound();
 
-  const [piezas, conArchivadas] = await Promise.all([getPiezasPorConfiguracionYConjunto(configuracionId, conjuntoId), getPiezasPorConfiguracion(configuracionId, { incluirArchivadas: true })]);
+  const [piezas, conArchivadas, grupos] = await Promise.all([
+    getPiezasPorConfiguracionYConjunto(configuracionId, conjuntoId),
+    getPiezasPorConfiguracion(configuracionId, { incluirArchivadas: true }),
+    getGruposDeConjunto(conjuntoId),
+  ]);
+  const conModelo = configuracion.modeloId === "PS";
+  const sinModelo = conModelo ? piezas.filter((p) => !modeloCompleto(p)).sort((a, b) => a.codigo.localeCompare(b.codigo)) : [];
   const anteriores = conArchivadas.filter((p) => p.conjuntoId === conjuntoId && p.archivadaAt);
   const filas = await Promise.all(
     piezas.map(async (p) => ({
@@ -46,6 +61,10 @@ export default async function ConjuntoDeMaquinaPage({
 
   const aProducir = filas.filter((f) => f.pieza.tipo !== "comprada");
   const aComprar = filas.filter((f) => f.pieza.tipo === "comprada");
+  // Las opciones de un grupo de selección se ven en su grupo, no mezcladas con las piezas que van siempre.
+  const idsGrupos = new Set(grupos.map((g) => g.id));
+  const sueltas = (fs: typeof filas) => fs.filter((f) => !f.pieza.grupoId || !idsGrupos.has(f.pieza.grupoId));
+  const libres = sueltas(filas);
 
   return (
     <div className="space-y-6">
@@ -75,6 +94,24 @@ export default async function ConjuntoDeMaquinaPage({
             Guardar
           </button>
         </form>
+      )}
+
+      {/* Reunión 23/12: conjunto fijo u opcional en la máquina. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <span className={`badge-estado ${conjunto.opcional ? "bg-naranja-bg text-naranja-fg" : "bg-surface-muted text-foreground"}`}>{conjunto.opcional ? "Conjunto opcional" : "Conjunto fijo"}</span>
+        <span className="text-foreground-muted">{conjunto.opcional ? "Al pedir la máquina se pregunta si lo lleva." : "Va siempre en la máquina."}</span>
+        {editable && (
+          <form action={marcarConjuntoOpcionalAction}>
+            <input type="hidden" name="configuracionId" value={configuracionId} />
+            <input type="hidden" name="conjuntoId" value={conjuntoId} />
+            <input type="hidden" name="opcional" value={conjunto.opcional ? "0" : "1"} />
+            <button className="text-accent hover:underline py-1">{conjunto.opcional ? "Hacer fijo" : "Hacer opcional"}</button>
+          </form>
+        )}
+      </div>
+
+      {editable && sinModelo.length > 0 && (
+        <CompletarModelos key={sinModelo.map((p) => p.id).join()} piezas={sinModelo.map((p) => ({ id: p.id, codigo: codigoConVariante(p.codigo, p.variante), nombre: capitalizar(p.nombre) }))} configuracionId={configuracionId} conjuntoId={conjuntoId} />
       )}
 
       {/* Diciembre 2026: alta de una pieza que le falta al conjunto, sin pasar por el Excel. */}
@@ -112,9 +149,23 @@ export default async function ConjuntoDeMaquinaPage({
               <input name="numeroPlano" className="input block mt-0.5 w-full" />
             </label>
             <label>
-              Revisión
+              Versión
               <input name="revision" placeholder="Ej. A1" className="input block mt-0.5 w-full" />
             </label>
+            <CamposModelo obligatorio={conModelo} />
+            {grupos.length > 0 && (
+              <label>
+                Grupo de selección
+                <select name="grupoId" defaultValue="" className="input block mt-0.5 w-full">
+                  <option value="">Ninguno: va siempre</option>
+                  {grupos.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      Es una opción de «{g.nombre}»
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <div className="flex items-end">
               <button className="btn">Agregar pieza</button>
             </div>
@@ -125,8 +176,94 @@ export default async function ConjuntoDeMaquinaPage({
         </details>
       )}
 
-      <TablaPiezas titulo="A producir" filas={aProducir} editable={editable} configuracionId={configuracionId} conjuntoId={conjuntoId} />
-      <TablaPiezas titulo="A comprar" filas={aComprar} editable={editable} configuracionId={configuracionId} conjuntoId={conjuntoId} />
+      {/* Reunión 23/12: grupo de selección — alternativas de las que la máquina lleva una sola. */}
+      {editable && (
+        <details className="tarjeta p-4">
+          <summary className="cursor-pointer font-semibold text-accent">+ Agregar grupo de selección</summary>
+          <form action={crearGrupoAction} className="mt-3 space-y-3 text-sm">
+            <input type="hidden" name="configuracionId" value={configuracionId} />
+            <input type="hidden" name="conjuntoId" value={conjuntoId} />
+            <p className="text-foreground-muted">Para piezas que son alternativas entre sí (por ejemplo, la misma leva en dos materiales): al pedir la máquina se elige una.</p>
+            <label className="block max-w-sm">
+              <span className="etiqueta">Nombre del grupo *</span>
+              <input name="nombre" required placeholder="Ej. Material de la leva de carga" className="input" />
+            </label>
+            {libres.length > 0 && (
+              <fieldset>
+                <legend className="etiqueta">Sus opciones</legend>
+                <div className="grid sm:grid-cols-2 gap-x-6 gap-y-1 max-h-72 overflow-y-auto">
+                  {libres.map(({ pieza: p }) => (
+                    <label key={p.id} className="flex items-start gap-2 py-0.5">
+                      <input type="checkbox" name="opcion" value={p.id} className="mt-1" />
+                      <span>
+                        {capitalizar(p.nombre)} <span className="font-mono text-[13px] text-foreground-muted">{codigoConVariante(p.codigo, p.variante)}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
+            <button className="btn">Crear grupo</button>
+          </form>
+        </details>
+      )}
+
+      {grupos.map((g) => {
+        const opciones = filas.filter((f) => f.pieza.grupoId === g.id);
+        return (
+          <section key={g.id} className="space-y-2">
+            <TablaPiezas titulo={`Se elige una: ${g.nombre}`} filas={opciones} editable={editable} configuracionId={configuracionId} conjuntoId={conjuntoId} grupo />
+            {opciones.length < 2 && <p className="text-sm text-naranja-fg">{opciones.length === 0 ? "Todavía no tiene opciones." : "Tiene una sola opción, así que va siempre."} Con dos o más, el sistema pregunta cuál lleva.</p>}
+            {editable && (
+              <div className="flex flex-wrap items-end gap-x-6 gap-y-2 text-sm">
+                {libres.length > 0 && (
+                  <form action={ponerEnGrupoAction} className="flex items-end gap-2">
+                    <input type="hidden" name="configuracionId" value={configuracionId} />
+                    <input type="hidden" name="conjuntoId" value={conjuntoId} />
+                    <input type="hidden" name="grupoId" value={g.id} />
+                    <label>
+                      <span className="etiqueta">Agregar una opción</span>
+                      <select name="piezaId" required defaultValue="" className="input w-72 max-w-full">
+                        <option value="">Elegí una pieza del conjunto…</option>
+                        {libres.map(({ pieza: p }) => (
+                          <option key={p.id} value={p.id}>
+                            {capitalizar(p.nombre)} · {codigoConVariante(p.codigo, p.variante)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button className="btn-secundario">Agregar</button>
+                  </form>
+                )}
+                <details>
+                  <summary className="cursor-pointer text-accent py-2">Cambiar el nombre</summary>
+                  <form action={renombrarGrupoAction} className="flex items-end gap-2">
+                    <input type="hidden" name="configuracionId" value={configuracionId} />
+                    <input type="hidden" name="conjuntoId" value={conjuntoId} />
+                    <input type="hidden" name="grupoId" value={g.id} />
+                    <input name="nombre" defaultValue={g.nombre} required aria-label="Nombre del grupo" className="input w-64" />
+                    <button className="btn-secundario">Guardar</button>
+                  </form>
+                </details>
+                <form action={eliminarGrupoAction}>
+                  <input type="hidden" name="configuracionId" value={configuracionId} />
+                  <input type="hidden" name="conjuntoId" value={conjuntoId} />
+                  <input type="hidden" name="grupoId" value={g.id} />
+                  <ConfirmarBoton
+                    className="text-rojo-fg hover:underline py-2"
+                    mensaje={`¿Deshacer el grupo «${g.nombre}»? ${opciones.length ? `Sus ${opciones.length} piezas no se borran, pero pasan a ir todas en la máquina.` : "No tiene piezas."}`}
+                  >
+                    Deshacer el grupo
+                  </ConfirmarBoton>
+                </form>
+              </div>
+            )}
+          </section>
+        );
+      })}
+
+      <TablaPiezas titulo="A producir" filas={sueltas(aProducir)} editable={editable} configuracionId={configuracionId} conjuntoId={conjuntoId} />
+      <TablaPiezas titulo="A comprar" filas={sueltas(aComprar)} editable={editable} configuracionId={configuracionId} conjuntoId={conjuntoId} />
 
       {/* Comentarios 03/12: las piezas que dejaron de usarse quedan como versiones anteriores (para repuestos). */}
       {anteriores.length > 0 && (
@@ -161,18 +298,18 @@ export default async function ConjuntoDeMaquinaPage({
 }
 
 type Fila = {
-  pieza: { id: string; codigo: string; nombre: string; tipo: "fabricada" | "comprada"; cantidadNecesaria: number; variante: string | null; material: string | null; opcional: boolean };
+  pieza: { id: string; codigo: string; nombre: string; tipo: "fabricada" | "comprada"; cantidadNecesaria: number; variante: string | null; material: string | null; opcional: boolean; grupoId: string | null; tamano: string | null; instrumentacion: string | null };
   routing: { id: string }[];
 };
 
-function TablaPiezas({ titulo, filas, editable, configuracionId, conjuntoId }: { titulo: string; filas: Fila[]; editable: boolean; configuracionId: string; conjuntoId: string }) {
+function TablaPiezas({ titulo, filas, editable, configuracionId, conjuntoId, grupo }: { titulo: string; filas: Fila[]; editable: boolean; configuracionId: string; conjuntoId: string; grupo?: boolean }) {
   return (
     <div>
       <h2 className="text-sm font-semibold mb-2">
         {titulo} ({filas.length})
       </h2>
       {filas.length === 0 ? (
-        <p className="text-sm text-foreground-muted">Ninguna pieza de este conjunto es &ldquo;{titulo.toLowerCase()}&rdquo;.</p>
+        grupo ? null : <p className="text-sm text-foreground-muted">Ninguna pieza de este conjunto es &ldquo;{titulo.toLowerCase()}&rdquo;.</p>
       ) : (
         <div className="tarjeta overflow-hidden overflow-x-auto">
           <table className="w-full text-sm">
@@ -194,7 +331,8 @@ function TablaPiezas({ titulo, filas, editable, configuracionId, conjuntoId }: {
                     {pieza.opcional && <span className="badge-estado bg-naranja-bg text-naranja-fg ml-2">Opcional</span>}
                     <div className="font-mono text-[13px] text-foreground-muted">
                       {codigoConVariante(pieza.codigo, pieza.variante)}
-                      {pieza.variante && pieza.material ? <span className="font-sans"> · {pieza.material}</span> : null}
+                      {(grupo || pieza.variante) && pieza.material ? <span className="font-sans"> · {pieza.material}</span> : null}
+                      {textoModelo(pieza) && <span className="font-sans"> · Modelo {textoModelo(pieza)}</span>}
                     </div>
                   </td>
                   <td className="px-4 py-2.5 text-right tabular-nums text-foreground-muted">
@@ -217,15 +355,27 @@ function TablaPiezas({ titulo, filas, editable, configuracionId, conjuntoId }: {
                   {editable && (
                     <td className="px-4 py-2.5 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-3">
-                        <form action={marcarOpcionalAction}>
-                          <input type="hidden" name="piezaId" value={pieza.id} />
-                          <input type="hidden" name="configuracionId" value={configuracionId} />
-                          <input type="hidden" name="conjuntoId" value={conjuntoId} />
-                          <input type="hidden" name="opcional" value={pieza.opcional ? "0" : "1"} />
-                          <button className="text-xs text-accent hover:underline" title="Una pieza opcional no entra en la orden salvo que se la elija al pedirla">
-                            {pieza.opcional ? "Hacer fija" : "Hacer opcional"}
-                          </button>
-                        </form>
+                        {grupo ? (
+                          <form action={ponerEnGrupoAction}>
+                            <input type="hidden" name="piezaId" value={pieza.id} />
+                            <input type="hidden" name="configuracionId" value={configuracionId} />
+                            <input type="hidden" name="conjuntoId" value={conjuntoId} />
+                            <input type="hidden" name="grupoId" value="" />
+                            <ConfirmarBoton className="text-xs text-accent hover:underline" mensaje={`¿Sacar ${pieza.nombre} del grupo? Sigue en el conjunto y pasa a ir siempre en la máquina.`}>
+                              Sacar del grupo
+                            </ConfirmarBoton>
+                          </form>
+                        ) : (
+                          <form action={marcarOpcionalAction}>
+                            <input type="hidden" name="piezaId" value={pieza.id} />
+                            <input type="hidden" name="configuracionId" value={configuracionId} />
+                            <input type="hidden" name="conjuntoId" value={conjuntoId} />
+                            <input type="hidden" name="opcional" value={pieza.opcional ? "0" : "1"} />
+                            <button className="text-xs text-accent hover:underline" title="Una pieza opcional no entra en la orden salvo que se la elija al pedirla">
+                              {pieza.opcional ? "Hacer fija" : "Hacer opcional"}
+                            </button>
+                          </form>
+                        )}
                         <form action={quitarPiezaDeConfiguracionAction}>
                           <input type="hidden" name="piezaId" value={pieza.id} />
                           <input type="hidden" name="configuracionId" value={configuracionId} />

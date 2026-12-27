@@ -101,6 +101,7 @@ export default async function ProyectoPage({ params, searchParams }: { params: P
   if (!fila) notFound();
   const m = fila.m;
   const tipo = TIPO[m.destino as keyof typeof TIPO] ?? m.destino;
+  const cerrada = m.estadoProyecto === "terminado" || m.estadoProyecto === "entregado";
 
   const header = (
     <PageHeader
@@ -109,25 +110,37 @@ export default async function ProyectoPage({ params, searchParams }: { params: P
         <span className="flex flex-wrap items-center gap-2">
           {m.codigo}
           <span className="badge-estado bg-surface-muted text-foreground">{tipo}</span>
+          {cerrada && <span className={`badge-estado ${m.estadoProyecto === "entregado" ? "bg-verde text-white" : "bg-verde-bg text-verde-fg"}`}>{m.estadoProyecto === "entregado" ? "Entregada" : "Terminada"}</span>}
           {m.esDemo && <span className="badge-estado bg-demo-bg text-demo-fg">demo</span>}
           {m.prioridad === "alta" && <span className="badge-estado badge-alerta">Prioridad alta</span>}
           {/* Comprometida antes de la fecha más temprana (simplificación §3): queda marcada desde el inicio. */}
-          {eventos.some(({ e }) => e.texto.includes("en riesgo desde el inicio")) && <span className="badge-estado bg-naranja-bg text-naranja-fg">En riesgo desde el inicio</span>}
+          {!cerrada && eventos.some(({ e }) => e.texto.includes("en riesgo desde el inicio")) && <span className="badge-estado bg-naranja-bg text-naranja-fg">En riesgo desde el inicio</span>}
         </span>
       }
       descripcion={[fila.cliente, fila.config, m.tipo === "suelta" ? m.numeroSerie : `Serie ${m.numeroSerie}`].filter(Boolean).join(" · ")}
       acciones={
         <>
-          <Link href={`/ot/${m.id}/que-hace-falta`} className="btn">
-            Ver qué hace falta
-          </Link>
-          <Link href={`/ot/${m.id}`} className="btn-secundario">
-            Detalle de la orden
-          </Link>
-          {/* Tanda 2 (05/11): cómo viene cada pieza en su hoja de ruta, para imprimir. */}
-          <Link href={`/proyectos/${m.id}/informe`} className="btn-secundario">
-            Informe para imprimir
-          </Link>
+          {/* Reunión 23/12: una orden cerrada es historia; lo de fabricación queda en el segundo nivel, abajo. */}
+          {!cerrada && (
+            <>
+              <Link href={`/ot/${m.id}/que-hace-falta`} className="btn">
+                Ver qué hace falta
+              </Link>
+              <Link href={`/ot/${m.id}`} className="btn-secundario">
+                Detalle de la orden
+              </Link>
+              {/* Tanda 2 (05/11): cómo viene cada pieza en su hoja de ruta, para imprimir. */}
+              <Link href={`/proyectos/${m.id}/informe`} className="btn-secundario">
+                Informe para imprimir
+              </Link>
+              {/* Reunión 23/12: antes del cierre la lista de partes la imprime sólo ingeniería. */}
+              {yo.rol === "ingenieria" && (
+                <Link href={`/proyectos/${m.id}/lista-de-partes`} className="btn-secundario">
+                  Lista de partes
+                </Link>
+              )}
+            </>
+          )}
           {/* Prueba 1 (05/11): eliminar una orden, sólo dirección. */}
           {yo.rol === "direccion" && (
             <form action={eliminarOrdenAction}>
@@ -172,14 +185,22 @@ async function CuerpoOrden({ id, sp, fila, eventos, puedeCerrar }: { id: string;
       <div className="space-y-6 max-w-4xl">
         {ok && <Aviso tipo="ok">{ok}</Aviso>}
         {error && <Aviso tipo="error">{error}</Aviso>}
-        <Aviso tipo="ok">
-          Orden {m.estadoProyecto === "entregado" ? "entregada" : "terminada"}.{" "}
-          <Link href={`/ot/${id}`} className="underline">
-            Ver el detalle de la orden
-          </Link>
-        </Aviso>
-        <AvisosRuta otMaquinaId={id} volver={`/proyectos/${id}`} />
-      <CierreOrden otMaquinaId={id} puedeRegistrar={puedeCerrar} />
+        {/* Reunión 23/12: primero el control, la observación y la entrega; la fabricación, en un segundo nivel. */}
+        <CierreOrden otMaquinaId={id} puedeRegistrar={puedeCerrar} />
+        <section className="tarjeta p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-semibold">Detalle de fabricación</h2>
+            <p className="text-sm text-foreground-muted">Las piezas de la orden, sus pasos y los tiempos.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link href={`/ot/${id}`} className="btn-secundario btn-sm">
+              Ver las piezas
+            </Link>
+            <Link href={`/proyectos/${id}/informe`} className="btn-secundario btn-sm">
+              Informe para imprimir
+            </Link>
+          </div>
+        </section>
       </div>
     );
   }

@@ -7,6 +7,7 @@ import { getColaOperario, getDetalleTarea, getTareaDePieza, getNombreDeRegistro,
 import { Icono } from "@/components/ui/Icono";
 import { capitalizar, fechaCorta, horas, numero, plural } from "@/lib/formato";
 import { TarjetaPlanta, BotonesPorEmpezar, BotonesEnCurso } from "./Flujo";
+import { PestanasOperario } from "./PestanasOperario";
 import { ConexionPlanta, FormPlanta, Listo, Motivos, UsarBarra } from "./Planta";
 import { getBarrasUsadasEn, getTiposBarra } from "@/lib/data/barras";
 import { aleacion, enMm, nombreBarra } from "@/lib/barra-texto";
@@ -115,6 +116,7 @@ export async function PantallaOperario({
   return (
     <div className="planta max-w-xl mx-auto space-y-4">
       <ConexionPlanta />
+      {!como && <PestanasOperario actual="tareas" />}
       <div>
         <h1 className="text-2xl font-bold">Hola, {nombre}</h1>
         <div className="mt-2 text-[15px] text-foreground-muted">

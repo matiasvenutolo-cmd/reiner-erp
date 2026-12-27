@@ -14,11 +14,8 @@ import {
   getAdjuntosPieza,
 } from "@/lib/data/maestros";
 import {
-  actualizarMaterialAction,
-  actualizarRevisionAction,
-  nuevaVersionPiezaAction,
-  crearVarianteAction,
-  actualizarNumeroPlanoAction,
+  guardarDatosPiezaAction,
+  crearEnOtroMaterialAction,
   agregarOperacionAction,
   eliminarOperacionAction,
   moverOperacionAction,
@@ -33,7 +30,9 @@ import { getCentrosTrabajo } from "@/lib/data/produccion";
 import { urlDeAdjunto } from "@/lib/blob";
 import { getUsuarioActual } from "@/lib/session";
 import { puedeEditarMaestros } from "@/lib/permisos";
-import { siguienteRevision } from "@/lib/revision";
+import { textoModelo } from "@/lib/modelo-pieza";
+import { getGrupo, getOpcionesDeGrupo, requiereModelo } from "@/lib/data/ingenieria";
+import { CamposModelo } from "@/components/ingenieria/CamposModelo";
 import { codigoConVariante } from "@/lib/variante";
 import { getVersionesGuardadas } from "@/lib/data/versiones";
 import Link from "next/link";
@@ -64,7 +63,13 @@ export default async function PiezaPage({
   const guardada = !!pieza.versionDe;
   // Taller ve la ficha (llega desde Stock y OT) pero no la modifica — ver src/lib/permisos.ts.
   const editable = !guardada && puedeEditarMaestros((await getUsuarioActual()).rol);
-  const [variantes, versiones] = await Promise.all([guardada ? Promise.resolve([]) : getVariantes(pieza.codigo), getVersionesGuardadas(pieza.id)]);
+  const [variantes, versiones, grupo, opciones, conModelo] = await Promise.all([
+    guardada ? Promise.resolve([]) : getVariantes(pieza.codigo),
+    getVersionesGuardadas(pieza.id),
+    pieza.grupoId && !guardada ? getGrupo(pieza.grupoId) : undefined,
+    pieza.grupoId && !guardada ? getOpcionesDeGrupo(pieza.grupoId) : [],
+    requiereModelo(pieza.id),
+  ]);
 
   const [conjunto, routing, notas, adjuntos, procesos, centros, cambios, enCurso] = await Promise.all([
     getConjunto(pieza.conjuntoId),
@@ -96,12 +101,31 @@ export default async function PiezaPage({
         !editable && <Aviso tipo="info">Sólo lectura: los datos de la pieza y su hoja de ruta los modifica ingeniería.</Aviso>
       )}
 
-      {/* Comentarios 04/12: variantes del mismo código (mismo plano, otro material) y versiones anteriores. */}
-      {!guardada && (variantes.length > 1 || versiones.length > 0 || editable) && (
+      {/* Reunión 23/12: alternativas (un código por material) y versiones anteriores. */}
+      {!guardada && (variantes.length > 1 || !!grupo || versiones.length > 0 || editable) && (
         <div className="tarjeta p-3 space-y-2 text-sm">
+          {grupo && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold">Grupo de selección «{grupo.nombre}»:</span>
+              {opciones.map((o) =>
+                o.id === pieza.id ? (
+                  <span key={o.id} className="badge-estado bg-accent text-accent-foreground">
+                    {o.codigo}
+                    {o.material ? ` · ${o.material}` : ""}
+                  </span>
+                ) : (
+                  <Link key={o.id} href={`/maestros/pieza/${encodeURIComponent(o.id)}`} className="badge-estado bg-surface-muted text-foreground hover:bg-accent-soft">
+                    {o.codigo}
+                    {o.material ? ` · ${o.material}` : ""}
+                  </Link>
+                ),
+              )}
+              <span className="text-xs text-foreground-muted">Al pedir la máquina se elige una.</span>
+            </div>
+          )}
           {variantes.length > 1 && (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold">Variantes de este código:</span>
+              <span className="font-semibold">Comparten este código:</span>
               {variantes.map((v) =>
                 v.id === pieza.id ? (
                   <span key={v.id} className="badge-estado bg-accent text-accent-foreground">
@@ -115,19 +139,24 @@ export default async function PiezaPage({
                   </Link>
                 ),
               )}
+              {editable && <span className="text-xs text-foreground-muted basis-full">Ahora cada material lleva su propio código: cambiá abajo el código de una de las dos y quedan como opciones de un grupo de selección.</span>}
             </div>
           )}
           {editable && (
             <details>
-              <summary className="cursor-pointer text-accent font-medium">+ Nueva variante (mismo código y plano, otro material)</summary>
-              <form action={crearVarianteAction} className="mt-2 flex flex-wrap items-end gap-2">
+              <summary className="cursor-pointer text-accent font-medium">+ La misma pieza en otro material</summary>
+              <form action={crearEnOtroMaterialAction} className="mt-2 flex flex-wrap items-end gap-2">
                 <input type="hidden" name="piezaId" value={pieza.id} />
                 <label>
-                  <span className="block text-xs font-medium text-foreground-muted mb-1">Material de la variante</span>
-                  <input name="material" required placeholder="ej. Plástico" className="input w-56" />
+                  <span className="etiqueta">Código *</span>
+                  <input name="codigo" required className="input w-56 font-mono" />
                 </label>
-                <button className="btn btn-sm">Crear variante</button>
-                <span className="text-xs text-foreground-muted basis-full">Se copia con la misma hoja de ruta, tiempos y máquinas; después ajustás lo que cambia. Al lanzar una orden que tenga las dos, el sistema pregunta cuál lleva.</span>
+                <label>
+                  <span className="etiqueta">Material *</span>
+                  <input name="material" required placeholder="ej. APM" className="input w-56" />
+                </label>
+                <button className="btn">Crear pieza</button>
+                <span className="text-xs text-foreground-muted basis-full">Se copia con su hoja de ruta, tiempos y archivos. Las dos quedan en un grupo de selección: al pedir la máquina se elige una.</span>
               </form>
             </details>
           )}
@@ -138,8 +167,9 @@ export default async function PiezaPage({
                 {versiones.map((v) => (
                   <li key={v.id} className="py-1.5 flex flex-wrap items-center gap-x-3">
                     <Link href={`/maestros/pieza/${encodeURIComponent(v.id)}`} className="font-medium text-accent hover:underline">
-                      {v.revision ? `Rev. ${v.revision}` : "Sin revisión"}
+                      {v.revision ? `Versión ${v.revision}` : "Sin versión"}
                     </Link>
+                    {v.codigo !== pieza.codigo && <span className="font-mono text-xs">{v.codigo}</span>}
                     <span className="text-xs text-foreground-muted">guardada el {v.cuando?.toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })}</span>
                     {v.motivo && <span className="text-xs text-foreground-muted">{v.motivo}</span>}
                     {v.ordenes.length > 0 && <span className="text-xs">la usa{v.ordenes.length === 1 ? "" : "n"} {v.ordenes.join(", ")}</span>}
@@ -156,67 +186,45 @@ export default async function PiezaPage({
 
       {/* Comentarios 03/12: Ingeniería no muestra lo que pasa en producción (stock, en proceso, tiempos medidos). */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <Metric label="Modelo" value={modeloDeCodigo(pieza.codigo)} />
+        <Metric label="Modelo" value={textoModelo(pieza) ? `${modeloDeCodigo(pieza.codigo)} · ${textoModelo(pieza)}` : conModelo ? "Falta cargar" : modeloDeCodigo(pieza.codigo)} />
         <Metric label="Conjunto" value={conjunto?.nombre ?? pieza.conjuntoId} />
       </div>
 
       {editable ? (
-        <div className="tarjeta p-3 flex flex-wrap items-end gap-3">
-          <form action={actualizarMaterialAction} className="flex items-end gap-2">
-            <input type="hidden" name="piezaId" value={pieza.id} />
-            <label className="block">
-              <span className="block text-xs font-medium text-foreground-muted mb-1">Material</span>
+        /* Reunión 23/12: un solo Guardar; el código se edita directo y no se guarda una pieza PS sin su Modelo. */
+        <form action={guardarDatosPiezaAction} className="tarjeta p-4">
+          <h2 className="text-sm font-semibold mb-3">Datos de la pieza</h2>
+          <input type="hidden" name="piezaId" value={pieza.id} />
+          <div key={`${pieza.codigo}|${pieza.revision}|${pieza.numeroPlano}|${pieza.material}|${pieza.tamano}|${pieza.instrumentacion}`} className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <label className="block text-sm">
+              <span className="etiqueta">Código *</span>
+              <input name="codigo" defaultValue={pieza.codigo} required className="input font-mono" />
+            </label>
+            <label className="block text-sm">
+              <span className="etiqueta">Versión (letra y número)</span>
+              <input name="revision" defaultValue={pieza.revision ?? ""} placeholder="ej. A1" className="input" />
+            </label>
+            <label className="block text-sm">
+              <span className="etiqueta">Nº de plano</span>
+              <input name="numeroPlano" defaultValue={pieza.numeroPlano ?? ""} placeholder="ej. PL-0234" className="input" />
+            </label>
+            <label className="block text-sm">
+              <span className="etiqueta">Material</span>
               <input name="material" defaultValue={pieza.material ?? ""} placeholder="ej. Acero SAE 1045" className="input" />
             </label>
-            <button type="submit" className="text-sm text-accent hover:underline px-1 py-2">
-              Guardar
-            </button>
-          </form>
-          <form action={actualizarRevisionAction} className="flex items-end gap-2">
-            <input type="hidden" name="piezaId" value={pieza.id} />
-            <label className="block">
-              <span className="block text-xs font-medium text-foreground-muted mb-1">Revisión</span>
-              <input name="revision" defaultValue={pieza.revision ?? ""} placeholder="ej. A1" className="input w-20" />
-            </label>
-            <button type="submit" className="text-sm text-accent hover:underline px-1 py-2">
-              Guardar
-            </button>
-          </form>
-          <form action={actualizarNumeroPlanoAction} className="flex items-end gap-2">
-            <input type="hidden" name="piezaId" value={pieza.id} />
-            <label className="block">
-              <span className="block text-xs font-medium text-foreground-muted mb-1">Nº de plano</span>
-              <input name="numeroPlano" defaultValue={pieza.numeroPlano ?? ""} placeholder="ej. PL-0234" className="input w-32" />
-            </label>
-            <button type="submit" className="text-sm text-accent hover:underline px-1 py-2">
-              Guardar
-            </button>
-          </form>
-          {/* Comentarios 03/12: número = no afecta a otras piezas del conjunto; letra = sí las afecta. */}
-          <form action={nuevaVersionPiezaAction} className="flex flex-wrap items-end gap-2 basis-full border-t border-border pt-3">
-            <input type="hidden" name="piezaId" value={pieza.id} />
-            <label className="block">
-              <span className="block text-xs font-medium text-foreground-muted mb-1">Nueva versión · qué cambió (opcional)</span>
-              <input name="motivo" placeholder="ej. material por proveedor" className="input w-72 max-w-full" />
-            </label>
-            <button type="submit" name="tipo" value="numero" className="btn-secundario btn-sm">
-              Subir número ({pieza.revision || "—"} → {siguienteRevision(pieza.revision, "numero")})
-            </button>
-            {siguienteRevision(pieza.revision, "letra") && (
-              <button type="submit" name="tipo" value="letra" className="btn-secundario btn-sm">
-                Subir letra ({pieza.revision || "—"} → {siguienteRevision(pieza.revision, "letra")})
-              </button>
-            )}
-            <span className="text-xs text-foreground-muted basis-full">
-              Número: el cambio no afecta a otras piezas del conjunto (por ejemplo, el material según el proveedor). Letra: afecta a otras piezas del conjunto.
-            </span>
-          </form>
-        </div>
+            <CamposModelo tamano={pieza.tamano} instrumentacion={pieza.instrumentacion} obligatorio={conModelo} />
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <button className="btn">Guardar datos</button>
+            <span className="text-xs text-foreground-muted">Si cambiás el código o la versión, lo anterior queda guardado en «Versiones anteriores».</span>
+          </div>
+        </form>
       ) : (
         <div className="tarjeta p-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
           <Dato label="Material" value={pieza.material} />
-          <Dato label="Revisión" value={pieza.revision} />
+          <Dato label="Versión" value={pieza.revision} />
           <Dato label="Nº de plano" value={pieza.numeroPlano} />
+          <Dato label="Modelo" value={textoModelo(pieza)} />
         </div>
       )}
 

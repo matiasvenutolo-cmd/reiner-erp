@@ -13,7 +13,7 @@ export async function BarrasStock({ abierto }: { abierto?: string }) {
     <section className="space-y-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-lg font-semibold">Barras redondas por metro</h2>
-        <p className="text-sm text-foreground-muted">El operario elige la barra que usó en la tablet y carga cuánto quedó.</p>
+        <p className="text-sm text-foreground-muted">El operario carga cuánto quedó de cada barra desde la tablet, en la tarea o en la pestaña Barras.</p>
       </div>
 
       {tipos.length === 0 && <p className="tarjeta p-4 text-sm text-foreground-muted">Todavía no hay barras. Agregá abajo el material y el diámetro.</p>}
@@ -44,7 +44,7 @@ export async function BarrasStock({ abierto }: { abierto?: string }) {
                         <form action={corregirBarraAction} className="flex items-center gap-2">
                           <input type="hidden" name="tipoId" value={t.id} />
                           <input type="hidden" name="barraId" value={b.id} />
-                          <input key={b.largoMm} name="largoMm" type="number" min={1} defaultValue={b.largoMm} className="input py-0.5 w-24 text-right" aria-label={`Largo de la barra ${b.codigo} en mm`} />
+                          <input key={b.largoMm} name="largoMm" type="number" min={0} defaultValue={b.largoMm} className="input py-0.5 w-24 text-right" aria-label={`Largo de la barra ${b.codigo} en mm`} />
                           mm
                           <button className="text-xs text-accent hover:underline">Corregir</button>
                         </form>
@@ -115,7 +115,9 @@ export async function BarrasStock({ abierto }: { abierto?: string }) {
                   {m.tipo === "alta"
                     ? `Cargada con ${enMm(m.despues)}`
                     : m.tipo === "correccion"
-                      ? `Largo corregido: ${enMm(m.antes)} → ${enMm(m.despues)}`
+                      ? m.descarte != null
+                        ? `Largo corregido: ${enMm(m.antes)} → ${enMm(m.descarte)}, recorte: salió del stock`
+                        : `Largo corregido: ${enMm(m.antes)} → ${enMm(m.despues)}`
                       : m.tipo === "scrap"
                         ? `A scrap${m.descarte ? `: ${enMm(m.descarte)}` : ` (tenía ${enMm(m.antes)})`}`
                         : m.descarte != null

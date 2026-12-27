@@ -48,43 +48,47 @@ export async function getControlesArmado(otConjuntoId: string): Promise<ControlA
   return rows;
 }
 
-export type RegistrarControlArmadoInput = {
-  otConjuntoId: string;
-  procedimientoId?: string;
-  resultado: "ok" | "no_ok";
-  observacion?: string;
+export type RegistrarCierreInput = {
+  otMaquinaId: string;
+  resultados: { otConjuntoId: string; resultado: "ok" | "no_ok" }[];
+  observacion: string;
   usuarioId: string;
 };
 
-export async function registrarControlArmado(input: RegistrarControlArmadoInput): Promise<void> {
-  await db.insert(controlArmado).values({
-    otConjuntoId: input.otConjuntoId,
-    procedimientoId: input.procedimientoId,
-    resultado: input.resultado,
-    observacion: input.observacion,
-    revisadoPorId: input.usuarioId,
-  });
-  if (input.resultado !== "ok") return;
-  const [oc] = await db.select({ otMaquinaId: otConjunto.otMaquinaId, alcance: otMaquina.alcance }).from(otConjunto).innerJoin(otMaquina, eq(otMaquina.id, otConjunto.otMaquinaId)).where(eq(otConjunto.id, input.otConjuntoId));
-  // Fallas 26/11: en una orden de una pieza el cierre es un control de calidad final; no arma ningún conjunto.
-  if (oc?.alcance !== "pieza") await entrarConjuntoAlStock(input.otConjuntoId, input.usuarioId);
-  // Con todo controlado OK, la orden queda terminada.
-  if (oc) {
-    const cierre = await getCierreOrden(oc.otMaquinaId);
-    if (cierre.completo) {
-      // Comentarios 03/12: al cerrar queda guardada la lista de partes (planos y revisiones con que salió), para el
-      // registro interno y la trazabilidad, aunque después ingeniería cambie las piezas.
-      const listaPartes = await armarListaPartes(oc.otMaquinaId);
-      await db.update(otMaquina).set({ estadoProyecto: "terminado", listaPartes, listaPartesAt: new Date(), updatedAt: new Date() }).where(eq(otMaquina.id, oc.otMaquinaId));
-      await db.insert(proyectoEvento).values({ otMaquinaId: oc.otMaquinaId, tipo: "terminado", texto: "Orden terminada: cierre registrado (control final OK)", usuarioId: input.usuarioId });
-    }
+/**
+ * Registra el control final de uno o más conjuntos y, si con eso todo queda OK, cierra la orden.
+ * Reunión 23/12: hay una sola observación de cierre, la de la orden, y se escribe antes de cerrar. Si algo dio NO OK,
+ * el texto es el motivo: queda en ese control y no pasa al cierre siguiente.
+ */
+export async function registrarCierre(input: RegistrarCierreInput): Promise<{ cerrada: boolean }> {
+  const [m] = await db.select({ estado: otMaquina.estadoProyecto, alcance: otMaquina.alcance }).from(otMaquina).where(eq(otMaquina.id, input.otMaquinaId));
+  if (!m) throw new Error("No existe la orden.");
+  if (m.estado === "terminado" || m.estado === "entregado") throw new Error("La orden ya está cerrada.");
+  if (!input.resultados.length) throw new Error("Elegí el resultado del control.");
+  const antes = await getCierreOrden(input.otMaquinaId);
+  for (const r of input.resultados) {
+    const c = antes.conjuntos.find((x) => x.otConjuntoId === r.otConjuntoId);
+    if (!c || (r.resultado !== "ok" && r.resultado !== "no_ok")) throw new Error("Faltan datos o el resultado es inválido.");
+    if (!c.terminado) throw new Error("Todavía hay piezas sin terminar en ese conjunto.");
+    if (c.ok) throw new Error("Ese conjunto ya tiene su control OK.");
   }
-}
+  const texto = input.observacion.trim() || null;
+  const hayNoOk = input.resultados.some((r) => r.resultado === "no_ok");
+  await db.insert(controlArmado).values(
+    input.resultados.map((r) => ({ otConjuntoId: r.otConjuntoId, resultado: r.resultado, observacion: r.resultado === "no_ok" ? texto : null, revisadoPorId: input.usuarioId })),
+  );
+  // Fallas 26/11: en una orden de una pieza el cierre es un control de calidad final; no arma ningún conjunto.
+  if (m.alcance !== "pieza") for (const r of input.resultados) if (r.resultado === "ok") await entrarConjuntoAlStock(r.otConjuntoId, input.usuarioId);
+  if (!hayNoOk) await db.update(otMaquina).set({ observacionesCierre: texto, updatedAt: new Date() }).where(eq(otMaquina.id, input.otMaquinaId));
 
-/** Comentarios 20/12 — observaciones generales del cierre de la orden (salen en la lista de partes impresa). */
-export async function guardarObservacionesCierre(otMaquinaId: string, texto: string): Promise<void> {
-  const limpio = texto.trim();
-  await db.update(otMaquina).set({ observacionesCierre: limpio || null, updatedAt: new Date() }).where(eq(otMaquina.id, otMaquinaId));
+  const cierre = await getCierreOrden(input.otMaquinaId);
+  if (!cierre.completo) return { cerrada: false };
+  // Comentarios 03/12: al cerrar queda guardada la lista de partes (planos y revisiones con que salió), para el
+  // registro interno y la trazabilidad, aunque después ingeniería cambie las piezas.
+  const listaPartes = await armarListaPartes(input.otMaquinaId);
+  await db.update(otMaquina).set({ estadoProyecto: "terminado", listaPartes, listaPartesAt: new Date(), updatedAt: new Date() }).where(eq(otMaquina.id, input.otMaquinaId));
+  await db.insert(proyectoEvento).values({ otMaquinaId: input.otMaquinaId, tipo: "terminado", texto: "Orden terminada: cierre registrado (control final OK)", usuarioId: input.usuarioId });
+  return { cerrada: true };
 }
 
 /**

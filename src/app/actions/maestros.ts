@@ -4,9 +4,6 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "@/lib/revalidar";
 import { getUsuarioDePlanta } from "@/lib/session";
 import {
-  actualizarMaterialPieza,
-  actualizarRevisionPieza,
-  actualizarNumeroPlanoPieza,
   actualizarDescripcionOperacion,
   actualizarProcesoOperacion,
   actualizarCentroOperacion,
@@ -19,13 +16,13 @@ import {
   crearAdjuntoPieza,
   getAdjuntoPieza,
   eliminarAdjuntoPieza,
+  archivoEnUso,
   getPieza,
   crearPiezaEnConjunto,
   actualizarCantidadEnConfiguracion,
   quitarPiezaDeConfiguracion,
   archivarPiezaEnConfiguracion,
   getRoutingPieza,
-  crearVariante,
   marcarOpcional,
   quitarConjuntoDeConfiguracion,
   nombreCentro,
@@ -41,7 +38,7 @@ import {
 import { subirAdjunto, eliminarAdjunto } from "@/lib/blob";
 import { puedeEditarMaestros } from "@/lib/permisos";
 import { entrarAlPlanSolas } from "@/lib/data/entrada-plan";
-import { siguienteRevision } from "@/lib/revision";
+import { crearEnOtroMaterial, crearGrupo, eliminarGrupo, guardarDatosPieza, guardarModelos, marcarConjuntoOpcional, ponerEnGrupo, renombrarGrupo } from "@/lib/data/ingenieria";
 import { prepararCambio, decidirCambio, type CambioPreparado } from "@/lib/data/versiones";
 
 /** Un rechazo esperable (ej. borrar un paso ya trabajado) vuelve a la ficha con el motivo, no a una pantalla de error. */
@@ -81,49 +78,98 @@ async function antesDeCambiar(piezaId: string, motivo: string, cambia = true): P
   return prepararCambio(piezaId, motivo);
 }
 
-export async function actualizarMaterialAction(formData: FormData) {
+/**
+ * Reunión 23/12 — los datos de la pieza se guardan juntos: código (se edita directo), versión, plano, material y
+ * Modelo, que en las piezas de una máquina PS es obligatorio.
+ */
+export async function guardarDatosPiezaAction(formData: FormData) {
   const u = await exigirEditorMaestros();
-  const piezaId = String(formData.get("piezaId") ?? "");
-  const material = String(formData.get("material") ?? "").trim();
-  if (!piezaId) throw new Error("Falta la pieza.");
-
-  const antes = await getPieza(piezaId);
-  await antesDeCambiar(piezaId, `Antes del cambio de material (${antes?.material ?? "—"} → ${material || "—"})`, !!antes?.material && antes.material !== material);
-  await actualizarMaterialPieza(piezaId, material);
-  await anotarCambio(piezaId, u.id, "Material", antes?.material, material);
-  revalidatePath(`/maestros/pieza/${piezaId}`);
+  const t = (k: string) => String(formData.get(k) ?? "");
+  const piezaId = t("piezaId");
+  const volver = `/maestros/pieza/${encodeURIComponent(piezaId)}`;
+  let guardados: string[];
+  try {
+    guardados = await guardarDatosPieza(piezaId, { codigo: t("codigo"), material: t("material"), numeroPlano: t("numeroPlano"), revision: t("revision"), tamano: t("tamano"), instrumentacion: t("instrumentacion") }, u.id);
+    // Con plano y revisión, las piezas de órdenes activas que sólo esperaban eso entran solas al plan.
+    if (guardados.length) await entrarAlPlanSolas({ piezaId }, u.id);
+  } catch (e) {
+    redirect(`${volver}?error=${msj(e, "No se pudieron guardar los datos.")}`);
+  }
+  revalidatePath("/maestros", "layout");
+  redirect(`${volver}?ok=${encodeURIComponent(guardados.length ? `Guardado: ${guardados.join(", ").toLowerCase()}.` : "No había cambios para guardar.")}`);
 }
 
-export async function actualizarRevisionAction(formData: FormData) {
+/** Completar el Modelo de varias piezas del conjunto a la vez. */
+export async function guardarModelosAction(formData: FormData) {
   const u = await exigirEditorMaestros();
-  const piezaId = String(formData.get("piezaId") ?? "");
-  const revision = String(formData.get("revision") ?? "").replace(/\s+/g, "").toUpperCase();
-  if (!piezaId) throw new Error("Falta la pieza.");
-  // Comentarios 03/12: la revisión es letra + número (A1, A2, B1…).
-  if (revision && !/^[A-Z]\d+$/.test(revision)) redirect(`/maestros/pieza/${piezaId}?error=${encodeURIComponent("La revisión va con una letra y un número, por ejemplo A1, A2 o B1.")}`);
-
-  const antes = await getPieza(piezaId);
-  if (antes?.revision && antes.revision !== revision) await prepararCambio(piezaId, `Revisión ${antes.revision}`, { siempre: true });
-  await actualizarRevisionPieza(piezaId, revision);
-  await anotarCambio(piezaId, u.id, "Revisión", antes?.revision, revision);
-  // Con plano y revisión, las piezas de órdenes activas que sólo esperaban eso entran solas al plan.
-  await entrarAlPlanSolas({ piezaId }, (await exigirEditorMaestros()).id);
-  revalidatePath(`/maestros/pieza/${piezaId}`);
+  await enConjunto(formData, async () => {
+    const filas = formData.getAll("pieza").map((x) => {
+      const piezaId = String(x);
+      return { piezaId, tamano: String(formData.get(`tamano__${piezaId}`) ?? ""), instrumentacion: String(formData.get(`instr__${piezaId}`) ?? "") };
+    });
+    const n = await guardarModelos(filas, u.id);
+    return `Modelo guardado en ${n} pieza${n === 1 ? "" : "s"}.`;
+  });
 }
 
-export async function actualizarNumeroPlanoAction(formData: FormData) {
-  const u = await exigirEditorMaestros();
-  const piezaId = String(formData.get("piezaId") ?? "");
-  const numeroPlano = String(formData.get("numeroPlano") ?? "").trim();
-  if (!piezaId) throw new Error("Falta la pieza.");
+// ── Reunión 23/12: conjunto opcional y grupos de selección ──────────────────
 
-  const antes = await getPieza(piezaId);
-  await antesDeCambiar(piezaId, `Antes del cambio de plano (${antes?.numeroPlano ?? "—"} → ${numeroPlano || "—"})`, !!antes?.numeroPlano && antes.numeroPlano !== numeroPlano);
-  await actualizarNumeroPlanoPieza(piezaId, numeroPlano);
-  await anotarCambio(piezaId, u.id, "Plano", antes?.numeroPlano, numeroPlano);
-  // Con plano y revisión, las piezas de órdenes activas que sólo esperaban eso entran solas al plan.
-  await entrarAlPlanSolas({ piezaId }, (await exigirEditorMaestros()).id);
-  revalidatePath(`/maestros/pieza/${piezaId}`);
+/** Hace el cambio y vuelve a la pantalla del conjunto con el resultado (o con el motivo si no se pudo). */
+async function enConjunto(formData: FormData, fn: () => Promise<string>): Promise<never> {
+  const volver = `/maestros/${encodeURIComponent(String(formData.get("configuracionId") ?? ""))}/${encodeURIComponent(String(formData.get("conjuntoId") ?? ""))}`;
+  let mensaje: string;
+  try {
+    mensaje = await fn();
+  } catch (e) {
+    redirect(`${volver}?error=${msj(e, "No se pudo guardar.")}`);
+  }
+  revalidatePath("/maestros", "layout");
+  redirect(`${volver}?ok=${encodeURIComponent(mensaje)}`);
+}
+
+export async function marcarConjuntoOpcionalAction(formData: FormData) {
+  await exigirEditorMaestros();
+  await enConjunto(formData, async () => {
+    const opcional = formData.get("opcional") === "1";
+    await marcarConjuntoOpcional(String(formData.get("conjuntoId") ?? ""), opcional);
+    return opcional ? "Conjunto opcional: al pedir la máquina se pregunta si lo lleva." : "Conjunto fijo: va siempre en la máquina.";
+  });
+}
+
+export async function crearGrupoAction(formData: FormData) {
+  const u = await exigirEditorMaestros();
+  await enConjunto(formData, async () => {
+    const piezaIds = formData.getAll("opcion").map(String);
+    await crearGrupo({ conjuntoId: String(formData.get("conjuntoId") ?? ""), nombre: String(formData.get("nombre") ?? ""), piezaIds }, u.id);
+    return piezaIds.length > 1 ? "Grupo creado: al pedir la máquina se elige una de sus opciones." : "Grupo creado. Agregale sus opciones: con dos o más, el sistema pregunta cuál lleva.";
+  });
+}
+
+export async function renombrarGrupoAction(formData: FormData) {
+  await exigirEditorMaestros();
+  await enConjunto(formData, async () => {
+    await renombrarGrupo(String(formData.get("grupoId") ?? ""), String(formData.get("nombre") ?? ""));
+    return "Nombre del grupo guardado.";
+  });
+}
+
+export async function eliminarGrupoAction(formData: FormData) {
+  const u = await exigirEditorMaestros();
+  await enConjunto(formData, async () => {
+    await eliminarGrupo(String(formData.get("grupoId") ?? ""), u.id);
+    return "Grupo deshecho. Sus piezas siguen en el conjunto, como fijas.";
+  });
+}
+
+export async function ponerEnGrupoAction(formData: FormData) {
+  const u = await exigirEditorMaestros();
+  await enConjunto(formData, async () => {
+    const piezaId = String(formData.get("piezaId") ?? "");
+    const grupoId = String(formData.get("grupoId") ?? "") || null;
+    if (!piezaId) throw new Error("Elegí la pieza.");
+    await ponerEnGrupo(piezaId, grupoId, u.id);
+    return grupoId ? "Opción agregada al grupo." : "La pieza salió del grupo: ahora va siempre en el conjunto.";
+  });
 }
 
 export async function actualizarTipoPiezaAction(formData: FormData) {
@@ -278,8 +324,8 @@ export async function eliminarAdjuntoPiezaAction(formData: FormData) {
   const adjunto = await getAdjuntoPieza(id);
   if (!adjunto) return;
 
-  await eliminarAdjunto(adjunto.pathname);
   await eliminarAdjuntoPieza(id);
+  if (!(await archivoEnUso(adjunto.pathname))) await eliminarAdjunto(adjunto.pathname);
   revalidatePath(`/maestros/pieza/${piezaId}`);
 }
 
@@ -307,6 +353,9 @@ export async function crearPiezaEnConjuntoAction(formData: FormData) {
         revision: revision || null,
         conjuntoId,
         configuracionId,
+        tamano: t("tamano"),
+        instrumentacion: t("instrumentacion"),
+        grupoId: t("grupoId") || null,
       },
       u.id,
     );
@@ -363,47 +412,16 @@ export async function archivarPiezaEnConfiguracionAction(formData: FormData) {
   redirect(`/maestros/${configuracionId}/${conjuntoId}?ok=${encodeURIComponent(restaurar ? "La pieza vuelve a ser vigente en esta máquina." : "Pieza archivada como versión anterior: no entra en órdenes nuevas, se puede pedir como repuesto.")}`);
 }
 
-/**
- * Comentarios 03/12 — nueva versión de la pieza. Cambio de número (A1 → A2): no afecta a otras piezas del conjunto
- * (por ejemplo, un material distinto por proveedor). Cambio de letra (A2 → B1): afecta a otras piezas del conjunto.
- */
-export async function nuevaVersionPiezaAction(formData: FormData) {
-  const u = await exigirEditorMaestros();
-  const piezaId = String(formData.get("piezaId") ?? "");
-  const tipo = formData.get("tipo") === "letra" ? "letra" : "numero";
-  const motivo = String(formData.get("motivo") ?? "").trim();
-  const antes = await getPieza(piezaId);
-  if (!antes) throw new Error("Pieza inexistente.");
-  const volver = `/maestros/pieza/${piezaId}`;
-
-  const actual = antes.revision ?? "";
-  const nueva = siguienteRevision(actual, tipo);
-  if (!nueva) redirect(`${volver}?error=${encodeURIComponent("La revisión ya está en la letra Z.")}`);
-  // Comentarios 04/12: la versión anterior queda guardada sola (con su hoja de ruta) y se puede consultar.
-  if (actual) await prepararCambio(piezaId, `Revisión ${actual}`, { siempre: true });
-
-  await actualizarRevisionPieza(piezaId, nueva);
-  const que = tipo === "letra" ? "cambio de letra: afecta a otras piezas del conjunto" : "cambio de número: no afecta a otras piezas del conjunto";
-  await registrarCambioPieza(piezaId, u.id, `Nueva versión ${actual || "—"} → ${nueva} (${que})${motivo ? `: ${motivo}` : ""}`);
-  revalidatePath("/maestros", "layout");
-  redirect(
-    `${volver}?ok=${encodeURIComponent(
-      tipo === "letra"
-        ? `Revisión ${nueva}. Como el cambio afecta a otras piezas del conjunto, revisá y subí también la versión de esas piezas.`
-        : `Revisión ${nueva}.`,
-    )}`,
-  );
-}
-
 // Comentarios 03/12: ingeniería crea y renombra conjuntos y máquinas.
-const msj = (e: unknown, def: string) => encodeURIComponent(e instanceof Error ? e.message : def);
+// Un error interno de la base no se muestra tal cual.
+const msj = (e: unknown, def: string) => encodeURIComponent(e instanceof Error && !e.message.startsWith("Failed query") ? e.message : `${def} Probá de nuevo.`);
 
 export async function crearConjuntoAction(formData: FormData) {
   await exigirEditorMaestros();
   const configuracionId = String(formData.get("configuracionId") ?? "");
   let id: string;
   try {
-    id = await crearConjunto({ codigo: String(formData.get("codigo") ?? ""), nombre: String(formData.get("nombre") ?? ""), configuracionId });
+    id = await crearConjunto({ codigo: String(formData.get("codigo") ?? ""), nombre: String(formData.get("nombre") ?? ""), configuracionId, opcional: formData.get("opcional") === "1" });
   } catch (e) {
     redirect(`/maestros/${configuracionId}?error=${msj(e, "No se pudo crear el conjunto.")}`);
   }
@@ -456,19 +474,18 @@ export async function marcarAvisoRutaVistoAction(formData: FormData) {
   redirect(volver.startsWith("/") ? volver : "/gestion");
 }
 
-/** Comentarios 04/12: variante nueva del mismo código (V2, V3…), con su material. */
-export async function crearVarianteAction(formData: FormData) {
+/** Reunión 23/12: la misma pieza en otro material, con su propio código. */
+export async function crearEnOtroMaterialAction(formData: FormData) {
   const u = await exigirEditorMaestros();
   const piezaId = String(formData.get("piezaId") ?? "");
-  const material = String(formData.get("material") ?? "").trim() || null;
   let id: string;
   try {
-    id = await crearVariante(piezaId, material, u.id);
+    id = await crearEnOtroMaterial(piezaId, { codigo: String(formData.get("codigo") ?? ""), material: String(formData.get("material") ?? "") }, u.id);
   } catch (e) {
-    redirect(`/maestros/pieza/${piezaId}?error=${encodeURIComponent(e instanceof Error ? e.message : "No se pudo crear la variante.")}`);
+    redirect(`/maestros/pieza/${encodeURIComponent(piezaId)}?error=${msj(e, "No se pudo crear la pieza.")}`);
   }
   revalidatePath("/maestros", "layout");
-  redirect(`/maestros/pieza/${encodeURIComponent(id)}?ok=${encodeURIComponent("Variante creada con la misma hoja de ruta y tiempos. Ajustá lo que cambia (material, pasos, tiempos).")}`);
+  redirect(`/maestros/pieza/${encodeURIComponent(id)}?ok=${encodeURIComponent("Pieza creada con la misma hoja de ruta y tiempos. Ajustá lo que cambia. Al pedir la máquina se elige cuál lleva.")}`);
 }
 
 /** Comentarios 04/12: producción decide si una orden en curso aplica el cambio de ingeniería o sigue como se lanzó. */

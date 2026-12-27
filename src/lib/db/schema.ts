@@ -196,7 +196,23 @@ export const conjunto = pgTable("conjunto", {
   codigo: text("codigo").notNull().unique(), // ej. C01
   nombre: text("nombre").notNull(), // ej. Cabezal
   orden: integer("orden").notNull().default(0),
+  /** Reunión 23/12: conjunto opcional de la máquina — al pedirla se pregunta si lo lleva; si no, no entra en la orden. */
+  opcional: boolean("opcional").notNull().default(false),
 });
+
+/**
+ * Reunión 23/12 — grupo de selección dentro de un conjunto: alternativas excluyentes (por ejemplo, la misma leva en
+ * dos materiales, cada una con su código). Al pedir la máquina se elige una; las piezas apuntan a su grupo.
+ */
+export const grupoSeleccion = pgTable("grupo_seleccion", {
+  id: id(),
+  conjuntoId: text("conjunto_id")
+    .notNull()
+    .references(() => conjunto.id),
+  nombre: text("nombre").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+export type GrupoSeleccion = typeof grupoSeleccion.$inferSelect;
 
 export const conjuntoModelo = pgTable(
   "conjunto_modelo",
@@ -316,6 +332,11 @@ export const pieza = pgTable("pieza", {
   versionDe: text("version_de"),
   versionAt: timestamp("version_at"),
   versionMotivo: text("version_motivo"),
+  /** Reunión 23/12 — Modelo: "120" | "124" | "ambos", y "I" | "S" | "ambas" (ver src/lib/modelo-pieza.ts). */
+  tamano: text("tamano"),
+  instrumentacion: text("instrumentacion"),
+  /** Grupo de selección al que pertenece (alternativas de las que va una sola). */
+  grupoId: text("grupo_id").references(() => grupoSeleccion.id, { onDelete: "set null" }),
 });
 
 /**
@@ -1074,6 +1095,8 @@ export const articuloStock = pgTable("articulo_stock", {
    * esa pieza y sale cuando arranca su primer paso. Sin FK: si la orden se borra, el material queda libre.
    */
   otPiezaId: text("ot_pieza_id"),
+  /** Reunión 23/12: material específico de una pieza (ej. la fundición de un cabezal). Vacío = de uso general. */
+  piezaId: text("pieza_id").references(() => pieza.id, { onDelete: "set null" }),
 });
 
 /**

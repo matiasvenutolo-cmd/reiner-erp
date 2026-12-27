@@ -63,9 +63,13 @@ export default async function ConfiguracionPage({
             </tr>
           </thead>
           <tbody>
-            {conjuntos.map(({ conjunto, aProducir, aComprar }) => (
+            {conjuntos.map(({ conjunto, aProducir, aComprar, sinModelo }) => (
               <tr key={conjunto.id} className="border-t border-border hover:bg-surface-muted/50">
-                <td className="px-4 py-2.5 font-medium">{conjunto.nombre}</td>
+                <td className="px-4 py-2.5 font-medium">
+                  {conjunto.nombre}
+                  {conjunto.opcional && <span className="badge-estado bg-naranja-bg text-naranja-fg ml-2">Opcional</span>}
+                  {sinModelo > 0 && configuracion.modeloId === "PS" && <span className="block text-xs font-normal text-foreground-muted">Falta el Modelo en {sinModelo === 1 ? "1 pieza" : `${sinModelo} piezas`}</span>}
+                </td>
                 <td className="px-4 py-2.5 text-foreground-muted font-mono text-xs">{conjunto.codigo}</td>
                 <td className="px-4 py-2.5 text-right tabular-nums">{aProducir}</td>
                 <td className="px-4 py-2.5 text-right tabular-nums">
@@ -124,6 +128,9 @@ export default async function ConfiguracionPage({
             <label>
               Nombre *
               <input name="nombre" required className="input block mt-0.5 w-64 max-w-full" />
+            </label>
+            <label className="flex items-center gap-2 py-2">
+              <input type="checkbox" name="opcional" value="1" /> Es opcional en la máquina
             </label>
             <button type="submit" className="btn">
               Crear conjunto

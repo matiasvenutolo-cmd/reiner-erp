@@ -32,7 +32,9 @@ import {
   centroTrabajo,
   registroOperacion,
 } from "@/lib/db/schema";
+import { modeloCompleto } from "@/lib/modelo-pieza";
 import { avisarCambioAOrdenes } from "./versiones";
+import { getGrupo, idLibrePieza, leerModelo, ponerEnGrupo } from "./ingenieria";
 import type { Modelo, Configuracion, Conjunto, Pieza, Proceso, PiezaNota, PiezaAdjunto } from "@/lib/db/schema";
 
 /**
@@ -99,13 +101,14 @@ export async function getProceso(id: string): Promise<Proceso | undefined> {
 export async function getPiezasPorConfiguracion(
   configuracionId: string,
   opciones: { incluirArchivadas?: boolean } = {},
-): Promise<(Pieza & { cantidadNecesaria: number; archivadaAt: Date | null; opcional: boolean })[]> {
+): Promise<(Pieza & { cantidadNecesaria: number; archivadaAt: Date | null; opcional: boolean; conjuntoOpcional: boolean })[]> {
   const rows = await db
-    .select({ pieza, cantidadNecesaria: piezaConfiguracion.cantidadNecesaria, archivadaAt: piezaConfiguracion.archivadaAt, opcional: piezaConfiguracion.opcional })
+    .select({ pieza, cantidadNecesaria: piezaConfiguracion.cantidadNecesaria, archivadaAt: piezaConfiguracion.archivadaAt, opcional: piezaConfiguracion.opcional, conjuntoOpcional: conjunto.opcional })
     .from(piezaConfiguracion)
     .innerJoin(pieza, eq(pieza.id, piezaConfiguracion.piezaId))
+    .innerJoin(conjunto, eq(conjunto.id, pieza.conjuntoId))
     .where(opciones.incluirArchivadas ? eq(piezaConfiguracion.configuracionId, configuracionId) : and(eq(piezaConfiguracion.configuracionId, configuracionId), isNull(piezaConfiguracion.archivadaAt)));
-  return rows.map((r) => ({ ...r.pieza, cantidadNecesaria: r.cantidadNecesaria, archivadaAt: r.archivadaAt, opcional: r.opcional }));
+  return rows.map((r) => ({ ...r.pieza, cantidadNecesaria: r.cantidadNecesaria, archivadaAt: r.archivadaAt, opcional: r.opcional, conjuntoOpcional: r.conjuntoOpcional }));
 }
 
 export async function getPiezasPorConjunto(conjuntoId: string, modeloId?: string): Promise<Pieza[]> {
@@ -135,31 +138,6 @@ export async function getPiezasPorConjunto(conjuntoId: string, modeloId?: string
 export async function getPieza(id: string): Promise<Pieza | undefined> {
   const [row] = await db.select().from(pieza).where(eq(pieza.id, id));
   return row;
-}
-
-export async function actualizarMaterialPieza(piezaId: string, material: string): Promise<void> {
-  await db
-    .update(pieza)
-    .set({ material: material || null })
-    .where(eq(pieza.id, piezaId));
-}
-
-/** Revisión y número de plano — devolución del cliente: "todos los campos de
- * las piezas deberían ser editables por ingeniería". Antes sólo Material y
- * Tipo lo eran; Revisión se mostraba de sólo lectura y "número de plano" no
- * existía como campo propio. */
-export async function actualizarRevisionPieza(piezaId: string, revision: string): Promise<void> {
-  await db
-    .update(pieza)
-    .set({ revision: revision || null })
-    .where(eq(pieza.id, piezaId));
-}
-
-export async function actualizarNumeroPlanoPieza(piezaId: string, numeroPlano: string): Promise<void> {
-  await db
-    .update(pieza)
-    .set({ numeroPlano: numeroPlano || null })
-    .where(eq(pieza.id, piezaId));
 }
 
 /** Marca una pieza como sólo de compra o de fabricación (Release 3, pedido
@@ -330,6 +308,11 @@ export async function eliminarAdjuntoPieza(id: string): Promise<void> {
   await db.delete(piezaAdjunto).where(eq(piezaAdjunto.id, id));
 }
 
+/** Las versiones guardadas y la misma pieza en otro material comparten el archivo: se borra sólo cuando ya no lo usa nadie. */
+export async function archivoEnUso(pathname: string): Promise<boolean> {
+  return (await db.select({ id: piezaAdjunto.id }).from(piezaAdjunto).where(eq(piezaAdjunto.pathname, pathname)).limit(1)).length > 0;
+}
+
 export async function getPiezas(modeloId?: string): Promise<Pieza[]> {
   if (!modeloId) return db.select().from(pieza).where(isNull(pieza.versionDe));
   return getPiezasPorModelo(modeloId);
@@ -417,6 +400,7 @@ export type ResumenConjuntoDeConfiguracion = {
   totalPiezas: number;
   aProducir: number;
   aComprar: number;
+  sinModelo: number;
 };
 
 /**
@@ -429,9 +413,10 @@ export async function getResumenConjuntosDeConfiguracion(configuracionId: string
   const piezas = await getPiezasPorConfiguracion(configuracionId);
   if (piezas.length === 0) return [];
 
-  const conteoPorConjunto = new Map<string, { aProducir: number; aComprar: number }>();
+  const conteoPorConjunto = new Map<string, { aProducir: number; aComprar: number; sinModelo: number }>();
   for (const p of piezas) {
-    const acc = conteoPorConjunto.get(p.conjuntoId) ?? { aProducir: 0, aComprar: 0 };
+    const acc = conteoPorConjunto.get(p.conjuntoId) ?? { aProducir: 0, aComprar: 0, sinModelo: 0 };
+    if (!modeloCompleto(p)) acc.sinModelo += 1;
     if (p.tipo === "comprada") acc.aComprar += 1;
     else acc.aProducir += 1;
     conteoPorConjunto.set(p.conjuntoId, acc);
@@ -441,7 +426,7 @@ export async function getResumenConjuntosDeConfiguracion(configuracionId: string
   return conjuntos
     .map((c) => {
       const counts = conteoPorConjunto.get(c.id)!;
-      return { conjunto: c, totalPiezas: counts.aProducir + counts.aComprar, aProducir: counts.aProducir, aComprar: counts.aComprar };
+      return { conjunto: c, totalPiezas: counts.aProducir + counts.aComprar, aProducir: counts.aProducir, aComprar: counts.aComprar, sinModelo: counts.sinModelo };
     })
     .sort((a, b) => a.conjunto.orden - b.conjunto.orden);
 }
@@ -492,6 +477,10 @@ export type NuevaPiezaInput = {
   revision: string | null;
   conjuntoId: string;
   configuracionId: string;
+  /** Reunión 23/12: para qué máquina sirve (obligatorio en las PS) y, si es una alternativa, su grupo de selección. */
+  tamano: string;
+  instrumentacion: string;
+  grupoId: string | null;
 };
 
 /**
@@ -502,7 +491,12 @@ export async function crearPiezaEnConjunto(input: NuevaPiezaInput, usuarioId: st
   const codigo = input.codigo.trim();
   if (!codigo || !input.nombre.trim()) throw new Error("Faltan el código o el nombre de la pieza.");
   if (!Number.isInteger(input.cantidad) || input.cantidad < 1) throw new Error("La cantidad por máquina tiene que ser 1 o más.");
-  const mismas = await db.select().from(pieza).where(and(isNull(pieza.versionDe), or(eq(pieza.id, codigo), eq(pieza.codigo, codigo))));
+  const config = await getConfiguracion(input.configuracionId);
+  if (!config) throw new Error("Máquina inexistente.");
+  const modelo = leerModelo(input, config.modeloId === "PS");
+  const grupo = input.grupoId ? await getGrupo(input.grupoId) : null;
+  if (input.grupoId && grupo?.conjuntoId !== input.conjuntoId) throw new Error("Ese grupo de selección no es de este conjunto.");
+  const mismas = await db.select().from(pieza).where(and(isNull(pieza.versionDe), sql`lower(${pieza.codigo}) = lower(${codigo})`));
   if (mismas.length > 1) throw new Error(`El código ${codigo} tiene variantes (${mismas.map((m) => m.variante).join(", ")}): agregalas desde la ficha de la pieza.`);
   const [existente] = mismas;
   if (existente && existente.conjuntoId !== input.conjuntoId) throw new Error(`El código ${codigo} ya existe en otro conjunto (${existente.nombre}).`);
@@ -510,6 +504,8 @@ export async function crearPiezaEnConjunto(input: NuevaPiezaInput, usuarioId: st
     const [ya] = await db.select().from(piezaConfiguracion).where(and(eq(piezaConfiguracion.piezaId, existente.id), eq(piezaConfiguracion.configuracionId, input.configuracionId)));
     if (ya) throw new Error(`${existente.nombre} (${codigo}) ya está en esta máquina.`);
     await db.insert(piezaConfiguracion).values({ piezaId: existente.id, configuracionId: input.configuracionId, cantidadNecesaria: input.cantidad });
+    if (modelo.tamano && modelo.instrumentacion) await db.update(pieza).set(modelo).where(eq(pieza.id, existente.id));
+    if (grupo) await ponerEnGrupo(existente.id, grupo.id, usuarioId);
     await registrarCambioPieza(existente.id, usuarioId, `Agregada a la máquina ${await nombreMaquina(input.configuracionId)} × ${input.cantidad}`);
     // Comentarios 03/12: lo elegido en "¿Se fabrica o se compra?" vale también para una pieza que ya existía.
     const comprada = input.tipo === "comprada";
@@ -520,9 +516,10 @@ export async function crearPiezaEnConjunto(input: NuevaPiezaInput, usuarioId: st
     }
     return { piezaId: existente.id, nueva: false };
   }
+  const id = await idLibrePieza(codigo);
   await db.transaction(async (tx) => {
     await tx.insert(pieza).values({
-      id: codigo,
+      id,
       codigo,
       nombre: input.nombre.trim(),
       conjuntoId: input.conjuntoId,
@@ -531,11 +528,13 @@ export async function crearPiezaEnConjunto(input: NuevaPiezaInput, usuarioId: st
       material: input.material,
       numeroPlano: input.numeroPlano,
       revision: input.revision,
+      ...modelo,
+      grupoId: grupo?.id ?? null,
     });
-    await tx.insert(piezaConfiguracion).values({ piezaId: codigo, configuracionId: input.configuracionId, cantidadNecesaria: input.cantidad });
+    await tx.insert(piezaConfiguracion).values({ piezaId: id, configuracionId: input.configuracionId, cantidadNecesaria: input.cantidad });
   });
-  await registrarCambioPieza(codigo, usuarioId, `Alta de la pieza (${input.tipo === "comprada" ? "se compra" : "se fabrica"}) en la máquina ${await nombreMaquina(input.configuracionId)} × ${input.cantidad}`);
-  return { piezaId: codigo, nueva: true };
+  await registrarCambioPieza(id, usuarioId, `Alta de la pieza (${input.tipo === "comprada" ? "se compra" : "se fabrica"}) en la máquina ${await nombreMaquina(input.configuracionId)} × ${input.cantidad}`);
+  return { piezaId: id, nueva: true };
 }
 
 /** Cuántas lleva cada máquina. Las órdenes ya generadas no cambian: la cantidad se toma al generarlas. */
@@ -733,7 +732,7 @@ export async function siguienteCodigoConjunto(): Promise<string> {
 }
 
 /** Conjunto nuevo para el modelo de la máquina (PS o RD). Devuelve su id. */
-export async function crearConjunto(input: { codigo: string; nombre: string; configuracionId: string }): Promise<string> {
+export async function crearConjunto(input: { codigo: string; nombre: string; configuracionId: string; opcional?: boolean }): Promise<string> {
   const codigo = input.codigo.trim().toUpperCase();
   const nombre = input.nombre.trim();
   if (!codigo || !nombre) throw new Error("Completá el código y el nombre del conjunto.");
@@ -746,7 +745,7 @@ export async function crearConjunto(input: { codigo: string; nombre: string; con
   for (let i = 2; (await db.select({ id: conjunto.id }).from(conjunto).where(eq(conjunto.id, id))).length; i++) id = `${base}-${i}`;
   const [{ max }] = await db.select({ max: sql<number>`coalesce(max(${conjunto.orden}) filter (where ${conjunto.orden} < 999), 0)` }).from(conjunto);
   await db.transaction(async (tx) => {
-    await tx.insert(conjunto).values({ id, codigo, nombre, orden: Number(max) + 1 });
+    await tx.insert(conjunto).values({ id, codigo, nombre, orden: Number(max) + 1, opcional: !!input.opcional });
     await tx.insert(conjuntoModelo).values({ conjuntoId: id, modeloId: config.modeloId });
   });
   return id;
@@ -809,40 +808,7 @@ export async function renombrarMaquina(id: string, nombre: string): Promise<void
 
 // ── Comentarios 04/12: variantes (V1, V2…) ────────────────────────────────────
 
-/**
- * Variante nueva del mismo código: mismo plano, otro material. Se copia la pieza con su hoja de ruta, sus tiempos,
- * sus archivos y las máquinas donde va; después ingeniería ajusta lo que cambia. La primera variante de un código
- * pasa a llamarse V1. Al lanzar una orden con las dos, el sistema pregunta cuál lleva.
- */
-export async function crearVariante(piezaId: string, material: string | null, usuarioId: string): Promise<string> {
-  const [p] = await db.select().from(pieza).where(eq(pieza.id, piezaId));
-  if (!p || p.versionDe) throw new Error("Elegí la versión vigente de la pieza.");
-  const hermanas = await db.select({ id: pieza.id, variante: pieza.variante }).from(pieza).where(and(eq(pieza.codigo, p.codigo), isNull(pieza.versionDe)));
-  const n = Math.max(1, ...hermanas.map((h) => Number(/^V(\d+)$/.exec(h.variante ?? "")?.[1] ?? 1))) + 1;
-  const variante = `V${n}`;
-  let id = `${p.codigo}-${variante}`;
-  for (let i = 2; (await db.select({ id: pieza.id }).from(pieza).where(eq(pieza.id, id))).length; i++) id = `${p.codigo}-${variante}-${i}`;
-  await db.transaction(async (tx) => {
-    if (!p.variante) await tx.update(pieza).set({ variante: "V1" }).where(eq(pieza.id, p.id));
-    const { id: _id, ...datos } = p;
-    void _id;
-    await tx.insert(pieza).values({ ...datos, id, variante, material: material ?? p.material });
-    for (const paso of await tx.select().from(operacion).where(eq(operacion.piezaId, p.id))) {
-      await tx.insert(operacion).values({ ...paso, id: `${id}-op-${crypto.randomUUID().slice(0, 8)}`, piezaId: id });
-    }
-    const maquinas = await tx.select().from(piezaConfiguracion).where(and(eq(piezaConfiguracion.piezaId, p.id), isNull(piezaConfiguracion.archivadaAt)));
-    if (maquinas.length) await tx.insert(piezaConfiguracion).values(maquinas.map((m) => ({ ...m, piezaId: id })));
-    for (const a of await tx.select().from(piezaAdjunto).where(eq(piezaAdjunto.piezaId, p.id))) {
-      const { id: _a, ...resto } = a;
-      void _a;
-      await tx.insert(piezaAdjunto).values({ ...resto, piezaId: id });
-    }
-  });
-  await registrarCambioPieza(id, usuarioId, `Variante ${variante} creada a partir de ${p.variante ?? "V1"}${material ? ` · material ${material}` : ""}`);
-  await registrarCambioPieza(p.id, usuarioId, `${p.variante ? "" : "Pasa a ser la V1 · "}se creó la variante ${variante}${material ? ` (${material})` : ""}`);
-  return id;
-}
-
+// Reunión 23/12: ya no se crean variantes; cada material es una pieza con su código (ver `crearEnOtroMaterial`).
 /** Las variantes vigentes de un código (V1, V2…), para la ficha de la pieza. */
 export async function getVariantes(codigo: string) {
   return db
