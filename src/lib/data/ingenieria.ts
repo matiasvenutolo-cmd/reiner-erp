@@ -102,7 +102,7 @@ export async function guardarDatosPieza(piezaId: string, d: DatosPieza, usuarioI
       const hermanas = await tx.select({ id: pieza.id, grupoId: pieza.grupoId }).from(pieza).where(and(eq(pieza.codigo, p.codigo), isNull(pieza.versionDe), ne(pieza.id, piezaId)));
       if (hermanas.length) {
         const grupoId = p.grupoId ?? hermanas.find((h) => h.grupoId)?.grupoId ?? (await tx.insert(grupoSeleccion).values({ conjuntoId: p.conjuntoId, nombre: p.nombre }).returning({ id: grupoSeleccion.id }))[0].id;
-        await tx.update(pieza).set({ grupoId }).where(inArray(pieza.id, [piezaId, ...hermanas.map((h) => h.id)]));
+        await tx.update(pieza).set({ grupoId, opcion: null }).where(inArray(pieza.id, [piezaId, ...hermanas.map((h) => h.id)]));
         if (hermanas.length === 1) await tx.update(pieza).set({ variante: null }).where(eq(pieza.id, hermanas[0].id));
       }
     }
@@ -147,7 +147,7 @@ export async function getGrupo(id: string) {
 /** Las piezas vigentes de un grupo, para la ficha. */
 export async function getOpcionesDeGrupo(grupoId: string) {
   return db
-    .select({ id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre, material: pieza.material })
+    .select({ id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre, material: pieza.material, opcion: pieza.opcion })
     .from(pieza)
     .where(and(eq(pieza.grupoId, grupoId), isNull(pieza.versionDe)))
     .orderBy(asc(pieza.codigo));
@@ -179,25 +179,38 @@ export async function eliminarGrupo(grupoId: string, usuarioId: string): Promise
   const g = await getGrupo(grupoId);
   if (!g) throw new Error("Ese grupo ya no existe.");
   const opciones = await getOpcionesDeGrupo(grupoId);
-  await db.delete(grupoSeleccion).where(eq(grupoSeleccion.id, grupoId));
+  await db.transaction(async (tx) => {
+    await tx.update(pieza).set({ grupoId: null, opcion: null }).where(eq(pieza.grupoId, grupoId));
+    await tx.delete(grupoSeleccion).where(eq(grupoSeleccion.id, grupoId));
+  });
   for (const o of opciones) await registrarCambioPieza(o.id, usuarioId, `Sale del grupo de selección «${g.nombre}» (se deshizo el grupo)`);
 }
 
-/** Pone la pieza como opción de un grupo de su conjunto (o la saca, con null). Una opción de un grupo no es además opcional. */
-export async function ponerEnGrupo(piezaId: string, grupoId: string | null, usuarioId: string): Promise<void> {
+/**
+ * Pone la pieza como opción de un grupo de su conjunto (o la saca, con null). Una opción de un grupo no es además
+ * opcional. `junto`: otra pieza del grupo con la que va; las dos forman una misma opción. Sin `junto`, una pieza que
+ * iba con otras se separa y queda como opción aparte.
+ */
+export async function ponerEnGrupo(piezaId: string, grupoId: string | null, usuarioId: string, junto?: string | null): Promise<void> {
   const [p] = await db.select().from(pieza).where(and(eq(pieza.id, piezaId), isNull(pieza.versionDe)));
   if (!p) throw new Error("Pieza inexistente.");
-  if (p.grupoId === grupoId) return;
+  if (p.grupoId === grupoId && !junto && !p.opcion) return;
+  if (junto === piezaId) throw new Error("Elegí otra pieza: no puede ir junto con ella misma.");
   const g = grupoId ? await getGrupo(grupoId) : null;
   if (grupoId && (!g || g.conjuntoId !== p.conjuntoId)) throw new Error("Ese grupo no es de este conjunto.");
+  const [con] = grupoId && junto ? await db.select().from(pieza).where(and(eq(pieza.id, junto), eq(pieza.grupoId, grupoId), isNull(pieza.versionDe))) : [];
+  if (junto && !con) throw new Error("La pieza con la que iba junta ya no está en el grupo.");
+  if (con && (p.variante || con.variante)) throw new Error("Las variantes V1/V2 no se pueden juntar con otra pieza: primero dale a cada una su propio código.");
+  const opcion = con ? (con.opcion ?? crypto.randomUUID()) : null;
   const antes = p.grupoId ? await getGrupo(p.grupoId) : null;
   // Las variantes viejas de un mismo código van juntas.
   const ids = (await db.select({ id: pieza.id }).from(pieza).where(and(isNull(pieza.versionDe), or(eq(pieza.id, piezaId), p.variante ? eq(pieza.codigo, p.codigo) : undefined)))).map((x) => x.id);
   await db.transaction(async (tx) => {
-    await tx.update(pieza).set({ grupoId }).where(inArray(pieza.id, ids));
+    await tx.update(pieza).set({ grupoId, opcion }).where(inArray(pieza.id, ids));
+    if (con && !con.opcion) await tx.update(pieza).set({ opcion }).where(eq(pieza.id, con.id));
     if (grupoId) await tx.update(piezaConfiguracion).set({ opcional: false }).where(inArray(piezaConfiguracion.piezaId, ids));
   });
-  for (const id of ids) await registrarCambioPieza(id, usuarioId, g ? `Es una opción del grupo de selección «${g.nombre}»` : `Sale del grupo de selección «${antes?.nombre ?? "—"}»`);
+  for (const id of ids) await registrarCambioPieza(id, usuarioId, g ? (con ? `Va junto con ${con.codigo} en el grupo de selección «${g.nombre}»` : `Es una opción del grupo de selección «${g.nombre}»`) : `Sale del grupo de selección «${antes?.nombre ?? "—"}»`);
 }
 
 // ── Un código por material ──────────────────────────────────────────────────
@@ -221,7 +234,7 @@ export async function crearEnOtroMaterial(piezaId: string, d: { codigo: string; 
     grupoId = await crearGrupo({ conjuntoId: p.conjuntoId, nombre: nombres.has(p.nombre.toLowerCase()) ? `${p.nombre} (${p.codigo})` : p.nombre, piezaIds: [p.id] }, usuarioId);
   }
   await db.transaction(async (tx) => {
-    await tx.insert(pieza).values({ ...p, id, codigo, material, variante: null, grupoId });
+    await tx.insert(pieza).values({ ...p, id, codigo, material, variante: null, grupoId, opcion: null });
     for (const paso of await tx.select().from(operacion).where(eq(operacion.piezaId, p.id))) {
       await tx.insert(operacion).values({ ...paso, id: `${id}-op-${crypto.randomUUID().slice(0, 8)}`, piezaId: id });
     }

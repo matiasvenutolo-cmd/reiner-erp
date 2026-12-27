@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { gruposDeEleccion, piezasFijas, resolverEleccion, type ItemElegible } from "./eleccion";
+import { gruposDeEleccion, opcionesDe, piezasFijas, resolverEleccion, textoOpciones, type ItemElegible } from "./eleccion";
 
-const p = (id: string, x: Partial<ItemElegible> = {}): ItemElegible => ({ id, codigo: id, conjuntoId: "c1", variante: null, grupoId: null, opcional: false, conjuntoOpcional: false, ...x });
+const p = (id: string, x: Partial<ItemElegible> = {}): ItemElegible => ({ id, codigo: id, conjuntoId: "c1", variante: null, grupoId: null, opcion: null, opcional: false, conjuntoOpcional: false, ...x });
 const items = [
   p("fija"),
   p("a", { grupoId: "g" }),
@@ -36,4 +36,19 @@ test("pedir el conjunto suelto no lo deja afuera por ser opcional", () => {
 test("las variantes viejas V1/V2 se siguen eligiendo por código", () => {
   const v = [p("L", { codigo: "L", variante: "V1" }), p("L-V2", { codigo: "L", variante: "V2" })];
   assert.deepEqual(gruposDeEleccion(v).map(([k]) => k), ["c1__L"]);
+});
+
+const varias = [p("a1", { grupoId: "g", opcion: "x" }), p("b", { grupoId: "g" }), p("a2", { grupoId: "g", opcion: "x" })];
+const elegirVarias = (id: string) => resolverEleccion(varias, { deGrupo: () => id, piezasOpcionales: new Set(), conjuntosOpcionales: null }).fuera;
+test("una opción con varias piezas va entera, se la elija por cualquiera de ellas", () => {
+  assert.deepEqual(opcionesDe(varias).map((o) => o.map((x) => x.id)), [["a1", "a2"], ["b"]]);
+  assert.deepEqual(elegirVarias("a1"), ["b"]);
+  assert.deepEqual(elegirVarias("a2"), ["b"]);
+  assert.deepEqual(elegirVarias("b"), ["a1", "a2"]);
+  assert.equal(textoOpciones(varias), "a1 + a2 o b");
+});
+test("si todas las piezas del grupo van juntas, es una sola opción y no se pregunta", () => {
+  const juntas = varias.filter((x) => x.opcion);
+  assert.deepEqual(gruposDeEleccion(juntas), []);
+  assert.deepEqual(piezasFijas(juntas).map((x) => x.id), ["a1", "a2"]);
 });

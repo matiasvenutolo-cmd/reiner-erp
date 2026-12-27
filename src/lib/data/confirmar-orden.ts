@@ -15,7 +15,7 @@
  * el que se eligió usar en el paso 2 ("Fabricar igual" no reserva), y las piezas
  * destildadas como variantes directamente no se crean.
  */
-import { gruposDeEleccion } from "@/lib/eleccion";
+import { gruposDeEleccion, textoOpciones } from "@/lib/eleccion";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { otMaquina, otConjunto, otPieza, ordenBorrador, piezaConfiguracion, pieza, proyectoEvento, necesidadCompraOrden, operacion, proceso, registroOperacion } from "@/lib/db/schema";
@@ -66,9 +66,9 @@ export async function confirmarBorrador(
   if (!qhf.filas.length) throw new Error("La orden no tiene piezas: revisá el paso 1.");
   // Si después de armar el borrador ingeniería agregó un grupo de selección, falta elegir la opción.
   if (b.tipo !== "pieza") {
-    const van = await db.select({ id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre, conjuntoId: pieza.conjuntoId, variante: pieza.variante, grupoId: pieza.grupoId }).from(pieza).where(inArray(pieza.id, qhf.filas.map((f) => f.piezaId)));
+    const van = await db.select({ id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre, conjuntoId: pieza.conjuntoId, variante: pieza.variante, grupoId: pieza.grupoId, opcion: pieza.opcion }).from(pieza).where(inArray(pieza.id, qhf.filas.map((f) => f.piezaId)));
     const [sinElegir] = gruposDeEleccion(van);
-    if (sinElegir) throw new Error(`Falta elegir una opción (${sinElegir[1].map((x) => x.codigo).join(" o ")}): volvé al paso 1.`);
+    if (sinElegir) throw new Error(`Falta elegir una opción (${textoOpciones(sinElegir[1])}): volvé al paso 1.`);
   }
   const configuracionId = await configuracionDe(b);
   const cfg = configuracionId ? await getConfiguracion(configuracionId) : undefined;

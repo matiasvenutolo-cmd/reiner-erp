@@ -31,6 +31,7 @@ import { urlDeAdjunto } from "@/lib/blob";
 import { getUsuarioActual } from "@/lib/session";
 import { puedeEditarMaestros } from "@/lib/permisos";
 import { textoModelo } from "@/lib/modelo-pieza";
+import { opcionesDe } from "@/lib/eleccion";
 import { getGrupo, getOpcionesDeGrupo, requiereModelo } from "@/lib/data/ingenieria";
 import { CamposModelo } from "@/components/ingenieria/CamposModelo";
 import { codigoConVariante } from "@/lib/variante";
@@ -107,20 +108,28 @@ export default async function PiezaPage({
           {grupo && (
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold">Grupo de selección «{grupo.nombre}»:</span>
-              {opciones.map((o) =>
-                o.id === pieza.id ? (
-                  <span key={o.id} className="badge-estado bg-accent text-accent-foreground">
-                    {o.codigo}
-                    {o.material ? ` · ${o.material}` : ""}
-                  </span>
-                ) : (
-                  <Link key={o.id} href={`/maestros/pieza/${encodeURIComponent(o.id)}`} className="badge-estado bg-surface-muted text-foreground hover:bg-accent-soft">
-                    {o.codigo}
-                    {o.material ? ` · ${o.material}` : ""}
-                  </Link>
-                ),
-              )}
-              <span className="text-xs text-foreground-muted">Al pedir la máquina se elige una.</span>
+              {opcionesDe(opciones).map((juntas, i) => (
+                <span key={juntas[0].id} className="inline-flex flex-wrap items-center gap-1">
+                  {i > 0 && <span className="text-foreground-muted mr-1">o</span>}
+                  {juntas.map((o, j) => (
+                    <span key={o.id} className="inline-flex items-center gap-1">
+                      {j > 0 && <span className="text-foreground-muted">+</span>}
+                      {o.id === pieza.id ? (
+                        <span className="badge-estado bg-accent text-accent-foreground">
+                          {o.codigo}
+                          {o.material ? ` · ${o.material}` : ""}
+                        </span>
+                      ) : (
+                        <Link href={`/maestros/pieza/${encodeURIComponent(o.id)}`} className="badge-estado bg-surface-muted text-foreground hover:bg-accent-soft">
+                          {o.codigo}
+                          {o.material ? ` · ${o.material}` : ""}
+                        </Link>
+                      )}
+                    </span>
+                  ))}
+                </span>
+              ))}
+              <span className="text-xs text-foreground-muted">Al pedir la máquina se elige una opción.</span>
             </div>
           )}
           {variantes.length > 1 && (

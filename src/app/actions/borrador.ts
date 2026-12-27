@@ -10,7 +10,7 @@ import { revalidatePath } from "next/cache";
 import { revalidatePath as invalidarTodo } from "@/lib/revalidar";
 import { confirmarBorrador } from "@/lib/data/confirmar-orden";
 import { plural } from "@/lib/formato";
-import { resolverEleccion } from "@/lib/eleccion";
+import { resolverEleccion, textoOpciones } from "@/lib/eleccion";
 import { getPiezasPorConfiguracion } from "@/lib/data/maestros";
 import { itemsDeBorrador, stockLibreDe, getBorrador } from "@/lib/data/que-hace-falta";
 import { crearPiezaAMedida, MAX_PASOS, type PasoAMedida } from "@/lib/data/pieza-a-medida";
@@ -40,7 +40,7 @@ async function excluidasDelPedido(fd: FormData, id: string | null, tipo: string,
     piezasOpcionales: new Set(fd.getAll("opcional").map(String)),
     conjuntosOpcionales: tipo === "maquina" ? new Set(fd.getAll("conjuntoOpcional").map(String)) : null,
   });
-  if (r.faltaElegir) volverConError(id, 1, `Elegí cuál lleva: ${r.faltaElegir[0].nombre} (${r.faltaElegir.map((p) => p.codigo).join(" o ")}).`);
+  if (r.faltaElegir) volverConError(id, 1, `Elegí cuál lleva: ${textoOpciones(r.faltaElegir)}.`);
   return [...new Set([...fuera, ...r.fuera])];
 }
 

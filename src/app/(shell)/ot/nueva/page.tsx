@@ -123,6 +123,7 @@ export default async function GenerarOrdenPage({
           opcional: piezaConfiguracion.opcional,
           // Reunión 23/12: grupos de selección y conjuntos opcionales.
           grupoId: pieza.grupoId,
+          opcion: pieza.opcion,
           grupoNombre: grupoSeleccion.nombre,
           conjuntoOpcional: conjunto.opcional,
           archivada: sql<boolean>`${piezaConfiguracion.archivadaAt} is not null`,
@@ -163,6 +164,7 @@ export default async function GenerarOrdenPage({
         material: r.material,
         opcional: r.opcional,
         grupoId: r.grupoId,
+        opcion: r.opcion,
         grupoNombre: r.grupoNombre,
         conjuntoOpcional: r.conjuntoOpcional,
         archivada: r.archivada,

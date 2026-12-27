@@ -337,6 +337,8 @@ export const pieza = pgTable("pieza", {
   instrumentacion: text("instrumentacion"),
   /** Grupo de selección al que pertenece (alternativas de las que va una sola). */
   grupoId: text("grupo_id").references(() => grupoSeleccion.id, { onDelete: "set null" }),
+  /** Una opción del grupo puede traer varias piezas: las que comparten esta marca van juntas. Vacío = la pieza es una opción ella sola. */
+  opcion: text("opcion"),
 });
 
 /**

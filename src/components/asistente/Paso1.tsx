@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { guardarPaso1Action } from "@/app/actions/borrador";
 import { Icono } from "@/components/ui/Icono";
-import { gruposDeEleccion } from "@/lib/eleccion";
+import { gruposDeEleccion, opcionesDe } from "@/lib/eleccion";
 import { codigoConVariante } from "@/lib/variante";
 import { normalizarBusqueda } from "@/lib/formato";
 
@@ -59,6 +59,7 @@ export type PiezaDeMaquina = {
   /** Reunión 23/12: grupo de selección (alternativas) y conjunto que la máquina puede llevar o no. */
   grupoId: string | null;
   grupoNombre: string | null;
+  opcion: string | null;
   conjuntoOpcional: boolean;
   archivada: boolean;
 };
@@ -444,17 +445,19 @@ export function Paso1({
                 {ps[0].grupoNombre ?? ps[0].nombreBase} <span className="text-xs text-foreground-muted">· {ps[0].conjunto}</span>
               </legend>
               <div className="grid sm:grid-cols-2 gap-x-6 gap-y-1 mt-1">
-                {[...ps]
-                  .sort((a, b) => a.codigo.localeCompare(b.codigo) || (a.variante ?? "").localeCompare(b.variante ?? ""))
-                  .map((p) => (
-                    <label key={p.id} className="flex items-start gap-2">
-                      <input type="radio" name={`variante__${clave}`} value={p.id} required defaultChecked={editando && !inicial.excluidas.includes(p.id)} className="mt-1" />
-                      <span>
-                        {p.nombreBase} <span className="font-mono text-[11px] text-foreground-muted">{codigoConVariante(p.codigo, p.variante)}</span>
-                        {p.material ? <span className="text-xs text-foreground-muted"> · {p.material}</span> : null}
-                      </span>
-                    </label>
-                  ))}
+                {opcionesDe([...ps].sort((a, b) => a.codigo.localeCompare(b.codigo) || (a.variante ?? "").localeCompare(b.variante ?? ""))).map((o) => (
+                  <label key={o[0].id} className="flex items-start gap-2">
+                    <input type="radio" name={`variante__${clave}`} value={o[0].id} required defaultChecked={editando && !o.some((p) => inicial.excluidas.includes(p.id))} className="mt-1" />
+                    <span>
+                      {o.map((p) => (
+                        <span key={p.id} className="block">
+                          {p.nombreBase} <span className="font-mono text-[11px] text-foreground-muted">{codigoConVariante(p.codigo, p.variante)}</span>
+                          {p.material ? <span className="text-xs text-foreground-muted"> · {p.material}</span> : null}
+                        </span>
+                      ))}
+                    </span>
+                  </label>
+                ))}
               </div>
             </fieldset>
           ))}

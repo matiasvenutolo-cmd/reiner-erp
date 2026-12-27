@@ -167,8 +167,9 @@ export async function ponerEnGrupoAction(formData: FormData) {
     const piezaId = String(formData.get("piezaId") ?? "");
     const grupoId = String(formData.get("grupoId") ?? "") || null;
     if (!piezaId) throw new Error("Elegí la pieza.");
-    await ponerEnGrupo(piezaId, grupoId, u.id);
-    return grupoId ? "Opción agregada al grupo." : "La pieza salió del grupo: ahora va siempre en el conjunto.";
+    const junto = String(formData.get("junto") ?? "") || null;
+    await ponerEnGrupo(piezaId, grupoId, u.id, junto);
+    return grupoId ? (junto ? "Listo: esas piezas van juntas, como una sola opción." : "Listo: la pieza es una opción del grupo.") : "La pieza salió del grupo: ahora va siempre en el conjunto.";
   });
 }
 
