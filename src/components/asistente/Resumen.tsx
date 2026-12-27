@@ -66,7 +66,7 @@ function Tabla({ piezas }: { piezas: PiezaAsistente[] }) {
               {p.revision ? ` · ${p.revision}` : ""}
             </td>
             <td className="py-1.5 pr-3 text-foreground-muted">{p.material ?? ""}</td>
-            <td className="py-1.5 text-right tabular-nums">× {numero(p.cantidad)}</td>
+            <td className="py-1.5 text-right tabular-nums whitespace-nowrap">× {numero(p.cantidad)}</td>
           </tr>
         ))}
       </tbody>
