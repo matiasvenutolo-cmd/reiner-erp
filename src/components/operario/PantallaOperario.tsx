@@ -59,11 +59,12 @@ export async function PantallaOperario({
       getBarrasUsadasEn(abierta.otPiezaId),
       getSegundosParados(abierta.id),
     ]);
-    // Barras por metro (15/12): primero las del material de la pieza; si no coincide ninguna, van todas igual.
-    const pide = aleacion(detalle?.material);
+    // Barras por metro (15/12): primero la que eligió ingeniería o, si no hay una elegida, las del material de la pieza.
+    const elegida = detalle?.barraTipoId;
+    const pide = elegida ?? aleacion(detalle?.material);
     const barras = tiposBarra
       .filter((t) => t.barras.length)
-      .map((t) => ({ id: t.id, nombre: nombreBarra(t), delMaterial: !!pide && aleacion(t.material) === pide, barras: t.barras.map((b) => ({ id: b.id, codigo: b.codigo, largoMm: b.largoMm })) }))
+      .map((t) => ({ id: t.id, nombre: nombreBarra(t), delMaterial: elegida ? t.id === elegida : !!pide && aleacion(t.material) === pide, barras: t.barras.map((b) => ({ id: b.id, codigo: b.codigo, largoMm: b.largoMm })) }))
       .sort((a, b) => Number(b.delMaterial) - Number(a.delMaterial));
     const motivoParada = parada ? ((await db.select({ n: tipoParada.nombre }).from(tipoParada).where(eq(tipoParada.id, parada.tipoParadaId)))[0]?.n ?? "") : "";
     // Con lotes, lo que se hace (y se precarga al terminar) es el lote, no todo el paso.

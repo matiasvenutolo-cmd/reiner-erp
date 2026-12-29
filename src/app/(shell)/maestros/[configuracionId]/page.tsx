@@ -37,15 +37,19 @@ export default async function ConfiguracionPage({
       {ok && <Aviso tipo="ok">{ok}</Aviso>}
       {error && <Aviso tipo="error">{error}</Aviso>}
 
-      {/* Comentarios 03/12: ingeniería renombra la máquina (el código queda fijo). */}
+      {/* Comentarios 28/12: ingeniería edita el nombre y el código de la máquina. */}
       {editable && (
-        <form action={renombrarMaquinaAction} className="flex flex-wrap items-end gap-2 text-sm">
+        <form key={`${configuracion.nombre}|${configuracion.codigo}`} action={renombrarMaquinaAction} className="flex flex-wrap items-end gap-2 text-sm">
           <input type="hidden" name="configuracionId" value={configuracionId} />
           <label>
             <span className="block text-xs font-medium text-foreground-muted mb-1">Nombre de la máquina</span>
             <input name="nombre" defaultValue={configuracion.nombre} required className="input w-64 max-w-full" />
           </label>
-          <button type="submit" className="text-sm text-accent hover:underline px-1 py-2">
+          <label>
+            <span className="block text-xs font-medium text-foreground-muted mb-1">Código</span>
+            <input name="codigo" defaultValue={configuracion.codigo} required className="input w-40 font-mono" />
+          </label>
+          <button type="submit" className="btn-secundario">
             Guardar
           </button>
         </form>

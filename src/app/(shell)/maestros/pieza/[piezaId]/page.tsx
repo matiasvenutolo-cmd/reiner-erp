@@ -1,43 +1,24 @@
 import { Aviso } from "@/components/ui/Aviso";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { notFound } from "next/navigation";
-import {
-  getPieza,
-  getConjunto,
-  getRoutingPieza,
-  getProcesos,
-  modeloDeCodigo,
-  getNotasPieza,
-  getCambiosPieza,
-  getOrdenesEnCursoDePieza,
-  getVariantes,
-  getAdjuntosPieza,
-} from "@/lib/data/maestros";
-import {
-  guardarDatosPiezaAction,
-  crearEnOtroMaterialAction,
-  agregarOperacionAction,
-  eliminarOperacionAction,
-  moverOperacionAction,
-  crearNotaPiezaAction,
-  subirAdjuntoPiezaAction,
-  eliminarAdjuntoPiezaAction,
-} from "@/app/actions/maestros";
-import { DescripcionOperacionInput } from "@/components/DescripcionOperacionInput";
-import { ProcesoOperacionSelect } from "@/components/ProcesoOperacionSelect";
-import { CentroOperacionSelect } from "@/components/CentroOperacionSelect";
+import { getPieza, getConjunto, getProcesos, getNotasPieza, getCambiosPieza, getOrdenesEnCursoDePieza, getVariantes, getAdjuntosPieza } from "@/lib/data/maestros";
+import { crearEnOtroMaterialAction, crearNotaPiezaAction, subirAdjuntoPiezaAction, eliminarAdjuntoPiezaAction } from "@/app/actions/maestros";
+import { asc, eq } from "drizzle-orm";
+import { db } from "@/lib/db/client";
+import { barraTipo, dispositivo, proveedor } from "@/lib/db/schema";
+import { getTiposBarra } from "@/lib/data/barras";
+import { getConjuntosPosibles, getFicha } from "@/lib/data/ficha";
+import { nombreBarra } from "@/lib/barra-texto";
+import { firmaFicha } from "@/lib/ficha-pieza";
+import { FichaPieza } from "@/components/ingenieria/FichaPieza";
 import { getCentrosTrabajo } from "@/lib/data/produccion";
 import { urlDeAdjunto } from "@/lib/blob";
 import { getUsuarioActual } from "@/lib/session";
 import { puedeEditarMaestros } from "@/lib/permisos";
-import { textoModelo } from "@/lib/modelo-pieza";
 import { opcionesDe } from "@/lib/eleccion";
 import { getGrupo, getOpcionesDeGrupo, requiereModelo } from "@/lib/data/ingenieria";
-import { CamposModelo } from "@/components/ingenieria/CamposModelo";
-import { codigoConVariante } from "@/lib/variante";
 import { getVersionesGuardadas } from "@/lib/data/versiones";
 import Link from "next/link";
-import { FichaPlanificacion } from "@/components/v2/FichaPlanificacion";
 
 const TIPO_ADJUNTO_LABEL: Record<string, string> = {
   plano: "Plano",
@@ -72,23 +53,35 @@ export default async function PiezaPage({
     requiereModelo(pieza.id),
   ]);
 
-  const [conjunto, routing, notas, adjuntos, procesos, centros, cambios, enCurso] = await Promise.all([
+  const [conjunto, ficha, notas, adjuntos, procesos, centros, cambios, enCurso, conjuntos, tipos, dispositivos, proveedores] = await Promise.all([
     getConjunto(pieza.conjuntoId),
-    getRoutingPieza(pieza.id),
+    getFicha(pieza.id),
     getNotasPieza(pieza.id),
     getAdjuntosPieza(pieza.id),
     getProcesos(),
     getCentrosTrabajo(),
     getCambiosPieza(pieza.id),
     getOrdenesEnCursoDePieza(pieza.id).then((os) => os.filter((o) => o.estadoProyecto !== "borrador")),
+    getConjuntosPosibles(pieza.conjuntoId),
+    getTiposBarra(),
+    db.select({ id: dispositivo.id, nombre: dispositivo.nombre }).from(dispositivo).orderBy(asc(dispositivo.nombre)),
+    db.select({ id: proveedor.id, nombre: proveedor.razonSocial, estado: proveedor.estadoProveedor }).from(proveedor).orderBy(asc(proveedor.razonSocial)),
   ]);
+  if (!ficha) notFound();
+  // Un proveedor archivado o una barra quitada de la lista se siguen viendo en las piezas que los tienen.
+  const usados = new Set([ficha.proveedorHabitualId, ...ficha.pasos.map((p) => p.proveedorId)]);
+  const barras = tipos.map((t) => ({ id: t.id, nombre: nombreBarra(t), largosMm: t.barras.map((b) => b.largoMm) }));
+  if (ficha.barraTipoId && !barras.some((b) => b.id === ficha.barraTipoId)) {
+    const [quitada] = await db.select().from(barraTipo).where(eq(barraTipo.id, ficha.barraTipoId));
+    if (quitada) barras.push({ id: quitada.id, nombre: nombreBarra(quitada), largosMm: [] });
+  }
 
   return (
     <div className="space-y-6 max-w-5xl">
       <PageHeader
-        migas={[{ href: "/maestros", label: "Piezas y hojas de ruta" }, { label: codigoConVariante(pieza.codigo, pieza.variante) }]}
+        migas={[{ href: "/maestros", label: "Piezas y hojas de ruta" }, { label: pieza.codigo }]}
         titulo={pieza.nombre}
-        descripcion={`${codigoConVariante(pieza.codigo, pieza.variante)}${pieza.revision ? ` · rev. ${pieza.revision}` : ""} · ${conjunto?.nombre ?? pieza.conjuntoId}`}
+        descripcion={`${pieza.codigo}${pieza.revision ? ` · versión ${pieza.revision}` : ""} · ${conjunto?.nombre ?? pieza.conjuntoId}`}
       />
       {guardada ? (
         <Aviso tipo="atencion">
@@ -102,6 +95,23 @@ export default async function PiezaPage({
         !editable && <Aviso tipo="info">Sólo lectura: los datos de la pieza y su hoja de ruta los modifica ingeniería.</Aviso>
       )}
 
+      <FichaPieza
+        key={firmaFicha(ficha)}
+        piezaId={pieza.id}
+        inicial={ficha}
+        editable={editable}
+        conModelo={conModelo}
+        enGrupo={!!pieza.grupoId || !!pieza.variante}
+        ordenes={enCurso.map((o) => o.codigo)}
+        procesos={procesos.map((p) => ({ id: p.id, nombre: p.nombre, tipo: p.tipo, centroId: p.centroTrabajoId, setupMin: p.setupMin, minPorUnidad: p.minPorUnidad, plazoDias: p.plazoDias }))}
+        centros={centros.map((c) => ({ id: c.id, nombre: c.nombre }))}
+        dispositivos={dispositivos}
+        proveedores={proveedores.filter((p) => p.estado !== "archivado" || usados.has(p.id)).map((p) => ({ id: p.id, nombre: p.nombre }))}
+        conjuntos={conjuntos}
+        barras={barras}
+        ok={ok}
+        error={error}
+      >
       {/* Reunión 23/12: alternativas (un código por material) y versiones anteriores. */}
       {!guardada && (variantes.length > 1 || !!grupo || versiones.length > 0 || editable) && (
         <div className="tarjeta p-3 space-y-2 text-sm">
@@ -138,23 +148,21 @@ export default async function PiezaPage({
               {variantes.map((v) =>
                 v.id === pieza.id ? (
                   <span key={v.id} className="badge-estado bg-accent text-accent-foreground">
-                    {v.variante}
-                    {v.material ? ` · ${v.material}` : ""}
+                    {v.material || "Sin material"}
                   </span>
                 ) : (
                   <Link key={v.id} href={`/maestros/pieza/${encodeURIComponent(v.id)}`} className="badge-estado bg-surface-muted text-foreground hover:bg-accent-soft">
-                    {v.variante}
-                    {v.material ? ` · ${v.material}` : ""}
+                    {v.material || "Sin material"}
                   </Link>
                 ),
               )}
-              {editable && <span className="text-xs text-foreground-muted basis-full">Ahora cada material lleva su propio código: cambiá abajo el código de una de las dos y quedan como opciones de un grupo de selección.</span>}
+              {editable && <span className="text-xs text-foreground-muted basis-full">Cada material lleva su propio código: cambiá abajo el código de una de las dos.</span>}
             </div>
           )}
           {editable && (
             <details>
               <summary className="cursor-pointer text-accent font-medium">+ La misma pieza en otro material</summary>
-              <form action={crearEnOtroMaterialAction} className="mt-2 flex flex-wrap items-end gap-2">
+              <form action={crearEnOtroMaterialAction} data-sale="1" className="mt-2 flex flex-wrap items-end gap-2">
                 <input type="hidden" name="piezaId" value={pieza.id} />
                 <label>
                   <span className="etiqueta">Código *</span>
@@ -190,204 +198,7 @@ export default async function PiezaPage({
         </div>
       )}
 
-      {error && <Aviso tipo="error">{error}</Aviso>}
-      {ok && <Aviso tipo="ok">{ok}</Aviso>}
-
-      {/* Comentarios 03/12: Ingeniería no muestra lo que pasa en producción (stock, en proceso, tiempos medidos). */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <Metric label="Modelo" value={textoModelo(pieza) ? `${modeloDeCodigo(pieza.codigo)} · ${textoModelo(pieza)}` : conModelo ? "Falta cargar" : modeloDeCodigo(pieza.codigo)} />
-        <Metric label="Conjunto" value={conjunto?.nombre ?? pieza.conjuntoId} />
-      </div>
-
-      {editable ? (
-        /* Reunión 23/12: un solo Guardar; el código se edita directo y no se guarda una pieza PS sin su Modelo. */
-        <form action={guardarDatosPiezaAction} className="tarjeta p-4">
-          <h2 className="text-sm font-semibold mb-3">Datos de la pieza</h2>
-          <input type="hidden" name="piezaId" value={pieza.id} />
-          <div key={`${pieza.codigo}|${pieza.revision}|${pieza.numeroPlano}|${pieza.material}|${pieza.tamano}|${pieza.instrumentacion}`} className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            <label className="block text-sm">
-              <span className="etiqueta">Código *</span>
-              <input name="codigo" defaultValue={pieza.codigo} required className="input font-mono" />
-            </label>
-            <label className="block text-sm">
-              <span className="etiqueta">Versión (letra y número)</span>
-              <input name="revision" defaultValue={pieza.revision ?? ""} placeholder="ej. A1" className="input" />
-            </label>
-            <label className="block text-sm">
-              <span className="etiqueta">Nº de plano</span>
-              <input name="numeroPlano" defaultValue={pieza.numeroPlano ?? ""} placeholder="ej. PL-0234" className="input" />
-            </label>
-            <label className="block text-sm">
-              <span className="etiqueta">Material</span>
-              <input name="material" defaultValue={pieza.material ?? ""} placeholder="ej. Acero SAE 1045" className="input" />
-            </label>
-            <CamposModelo tamano={pieza.tamano} instrumentacion={pieza.instrumentacion} obligatorio={conModelo} />
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <button className="btn">Guardar datos</button>
-            <span className="text-xs text-foreground-muted">Si cambiás el código o la versión, lo anterior queda guardado en «Versiones anteriores».</span>
-          </div>
-        </form>
-      ) : (
-        <div className="tarjeta p-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <Dato label="Material" value={pieza.material} />
-          <Dato label="Versión" value={pieza.revision} />
-          <Dato label="Nº de plano" value={pieza.numeroPlano} />
-          <Dato label="Modelo" value={textoModelo(pieza)} />
-        </div>
-      )}
-
-      <FichaPlanificacion piezaId={pieza.id} editable={editable} />
-
-      <div>
-        <h2 className="text-sm font-semibold mb-2">
-          Hoja de ruta{pieza.revision ? <span className="font-normal text-foreground-muted"> · revisión {pieza.revision}</span> : null}
-        </h2>
-        {/* Versiones (diciembre 2026): la hoja de ruta es una sola; un cambio también aplica a las órdenes en curso. */}
-        {editable && enCurso.length > 0 && (
-          <Aviso tipo="atencion">
-            Esta pieza está en {enCurso.length === 1 ? "una orden lanzada" : `${enCurso.length} órdenes lanzadas`} ({enCurso.map((o) => o.codigo).join(", ")}). Si cambiás la hoja de ruta, el
-            material o la versión, esas órdenes siguen con la versión con que se lanzaron y Gestión pregunta si aplica el cambio donde la pieza todavía no arrancó.
-          </Aviso>
-        )}
-        {routing.length === 0 && (
-          <div className="badge-estado badge-alerta mb-3">Sin operaciones definidas{editable ? " — agregá la primera abajo." : "."}</div>
-        )}
-        {routing.length > 0 && (
-          <div className="bg-surface border border-border rounded-lg overflow-x-auto mb-3">
-            <table className="w-full text-sm">
-              <thead className="bg-surface-muted text-foreground-muted text-xs">
-                <tr>
-                  <th className="text-left px-2.5 py-2 font-medium w-8">#</th>
-                  <th className="text-left px-2.5 py-2 font-medium">Proceso</th>
-                  <th className="text-left px-2.5 py-2 font-medium">Centro de trabajo</th>
-                  <th className="text-left px-2.5 py-2 font-medium">Detalle</th>
-                  <th className="text-left px-2.5 py-2 font-medium whitespace-nowrap">Dispositivo</th>
-                  <th className="text-right px-2.5 py-2 font-medium">OPS</th>
-                  <th className="px-2.5 py-2"></th>
-                </tr>
-              </thead>
-              <tbody>
-                {routing.map((op, idx) => (
-                  <tr key={op.id} className="border-t border-border">
-                    <td className="px-2.5 py-2.5 text-foreground-muted">{op.secuencia}</td>
-                    <td className="px-2.5 py-2.5 min-w-[8.5rem]">
-                      {editable ? (
-                        <ProcesoOperacionSelect
-                          operacionId={op.id}
-                          piezaId={pieza.id}
-                          procesoIdActual={op.proceso.id}
-                          procesos={procesos.map((p) => ({ id: p.id, nombre: p.nombre }))}
-                        />
-                      ) : (
-                        op.proceso.nombre
-                      )}
-                      {op.proceso.tipo === "tercerizado" && (
-                        <span className="ml-1 text-xs text-foreground-muted">(tercerizado)</span>
-                      )}
-                      {op.proceso.tipo === "compras" && <span className="ml-1 text-xs text-foreground-muted">(compra)</span>}
-                    </td>
-                    <td className="px-2.5 py-2.5 min-w-[11rem]">
-                      {op.proceso.tipo === "interno" && !editable ? (
-                        centros.find((c) => c.id === (op.centroTrabajoId ?? op.proceso.centroTrabajoId))?.nombre ?? (
-                          <span className="text-foreground-muted">Sin centro asignado</span>
-                        )
-                      ) : op.proceso.tipo === "interno" ? (
-                        <CentroOperacionSelect
-                          operacionId={op.id}
-                          piezaId={pieza.id}
-                          centroElegido={op.centroTrabajoId}
-                          centroPorDefecto={centros.find((c) => c.id === op.proceso.centroTrabajoId) ?? null}
-                          centros={centros.map((c) => ({ id: c.id, nombre: c.nombre }))}
-                        />
-                      ) : (
-                        <span className="text-xs text-foreground-muted">{op.proceso.tipo === "tercerizado" ? "Tercerizado" : "Compra"}</span>
-                      )}
-                    </td>
-                    <td className="px-2.5 py-2.5 min-w-[10rem] w-full">
-                      {editable ? (
-                        <DescripcionOperacionInput
-                          operacionId={op.id}
-                          piezaId={pieza.id}
-                          procesoNombre={op.proceso.nombre}
-                          descripcionInicial={op.descripcion}
-                        />
-                      ) : (
-                        <span className="text-foreground-muted">{op.descripcion?.trim() || "—"}</span>
-                      )}
-                    </td>
-                    <td className="px-2.5 py-2.5 text-foreground-muted">{op.dispositivoNombre ?? "—"}</td>
-                    <td className="px-2.5 py-2.5 text-right tabular-nums text-foreground-muted">
-                      {op.ops ?? <span title="Falta cargar este dato">falta cargar</span>}
-                    </td>
-                    <td className="px-2.5 py-2.5">
-                      {editable && (
-                        <div className="flex items-center justify-end gap-1 whitespace-nowrap">
-                          <form action={moverOperacionAction}>
-                            <input type="hidden" name="operacionId" value={op.id} />
-                            <input type="hidden" name="piezaId" value={pieza.id} />
-                            <input type="hidden" name="direccion" value="arriba" />
-                            <button
-                              type="submit"
-                              disabled={idx === 0}
-                              className="text-foreground-muted hover:text-foreground disabled:opacity-30 px-1"
-                              title="Subir"
-                            >
-                              ↑
-                            </button>
-                          </form>
-                          <form action={moverOperacionAction}>
-                            <input type="hidden" name="operacionId" value={op.id} />
-                            <input type="hidden" name="piezaId" value={pieza.id} />
-                            <input type="hidden" name="direccion" value="abajo" />
-                            <button
-                              type="submit"
-                              disabled={idx === routing.length - 1}
-                              className="text-foreground-muted hover:text-foreground disabled:opacity-30 px-1"
-                              title="Bajar"
-                            >
-                              ↓
-                            </button>
-                          </form>
-                          <form action={eliminarOperacionAction}>
-                            <input type="hidden" name="operacionId" value={op.id} />
-                            <input type="hidden" name="piezaId" value={pieza.id} />
-                            <button type="submit" className="text-xs text-rojo-fg hover:underline px-1" title="Eliminar">
-                              Eliminar
-                            </button>
-                          </form>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {editable && (
-          <form action={agregarOperacionAction} className="flex items-end gap-2">
-            <input type="hidden" name="piezaId" value={pieza.id} />
-            <label className="block">
-              <span className="block text-xs font-medium text-foreground-muted mb-1">Agregar operación</span>
-              <select name="procesoId" required defaultValue="" className="input text-sm">
-                <option value="" disabled>
-                  Elegir proceso…
-                </option>
-                {procesos.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.nombre}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button type="submit" className="text-sm text-accent hover:underline px-1 py-2">
-              Agregar al final
-            </button>
-          </form>
-        )}
-      </div>
+      </FichaPieza>
 
       <div>
         <h2 className="text-sm font-semibold mb-2">Adjuntos de ingeniería — planos y fotos</h2>
@@ -530,24 +341,6 @@ export default async function PiezaPage({
           )}
         </div>
       </div>
-    </div>
-  );
-}
-
-function Dato({ label, value }: { label: string; value: string | null }) {
-  return (
-    <div>
-      <div className="text-xs font-medium text-foreground-muted mb-1">{label}</div>
-      <div className="text-sm">{value?.trim() || "—"}</div>
-    </div>
-  );
-}
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="bg-surface border border-border rounded-lg px-3 py-2">
-      <div className="text-xs text-foreground-muted">{label}</div>
-      <div className="font-semibold">{value}</div>
     </div>
   );
 }

@@ -151,6 +151,8 @@ export type DetalleTarea = {
   detalle: string | null;
   dispositivo: string | null;
   material: string | null;
+  /** La barra de la que sale, si ingeniería la eligió en la ficha. */
+  barraTipoId: string | null;
   setupMin: number;
   minPorUnidad: number;
   estimadoHoras: number;
@@ -204,7 +206,7 @@ export async function getDetalleTarea(t: Pick<Tarea, "otPiezaId" | "operacionId"
       .leftJoin(dispositivo, eq(dispositivo.id, operacion.dispositivoId))
       .where(eq(operacion.piezaId, piezaId))
       .orderBy(asc(operacion.secuencia)),
-    db.select({ material: pieza.material }).from(pieza).where(eq(pieza.id, piezaId)),
+    db.select({ material: pieza.material, barraTipoId: pieza.barraTipoId }).from(pieza).where(eq(pieza.id, piezaId)),
     db.select().from(piezaAdjunto).where(and(eq(piezaAdjunto.piezaId, piezaId), inArray(piezaAdjunto.tipo, ["plano"]))),
     db
       .select()
@@ -234,6 +236,7 @@ export async function getDetalleTarea(t: Pick<Tarea, "otPiezaId" | "operacionId"
     detalle: actual?.o.descripcion ?? null,
     dispositivo: actual?.disp ?? null,
     material: pz?.material ?? null,
+    barraTipoId: pz?.barraTipoId ?? null,
     setupMin: setup,
     minPorUnidad: porUnidad,
     estimadoHoras: (setup + porUnidad * t.cantidad) / 60,
@@ -249,7 +252,7 @@ export async function getDetalleTarea(t: Pick<Tarea, "otPiezaId" | "operacionId"
 /** Pieza y orden de un registro (para el "Listo. Ahora te toca…"). */
 export async function getNombreDeRegistro(registroId: string): Promise<string | null> {
   const [r] = await db
-    .select({ nombre: sql<string>`${pieza.nombre} || coalesce(' · ' || ${pieza.variante}, '')` })
+    .select({ nombre: sql<string>`${pieza.nombre} || case when ${pieza.variante} is not null then coalesce(' · ' || ${pieza.material}, '') else '' end` })
     .from(registroOperacion)
     .innerJoin(otPieza, eq(otPieza.id, registroOperacion.otPiezaId))
     .innerJoin(pieza, eq(pieza.id, otPieza.piezaId))
@@ -268,7 +271,7 @@ export async function getTareaDePieza(otPiezaId: string, operacionId?: string): 
   const t = operacionId ? delPlan.find((x) => x.operacionId === operacionId) : delPlan.find((x) => x.estado !== "terminada");
   if (t) return t;
   const [op] = await db
-    .select({ op: otPieza, nombre: sql<string>`${pieza.nombre} || coalesce(' · ' || ${pieza.variante}, '')`, codigo: pieza.codigo })
+    .select({ op: otPieza, nombre: sql<string>`${pieza.nombre} || case when ${pieza.variante} is not null then coalesce(' · ' || ${pieza.material}, '') else '' end`, codigo: pieza.codigo })
     .from(otPieza)
     .innerJoin(pieza, eq(pieza.id, otPieza.piezaId))
     .where(eq(otPieza.id, otPiezaId));

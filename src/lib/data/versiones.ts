@@ -43,6 +43,16 @@ export async function piezasVigentes(ids: string[]): Promise<Map<string, string>
   return new Map(filas.map((f) => [f.id, f.versionDe ?? f.id]));
 }
 
+/** Dónde está la pieza vigente en órdenes ya lanzadas. */
+const piezasLanzadas = (piezaId: string) =>
+  db
+    .select({ id: otPieza.id })
+    .from(otPieza)
+    .innerJoin(otConjunto, eq(otConjunto.id, otPieza.otConjuntoId))
+    .innerJoin(otMaquina, eq(otMaquina.id, otConjunto.otMaquinaId))
+    .where(and(eq(otPieza.piezaId, piezaId), LANZADA));
+export const tieneOrdenesLanzadas = async (piezaId: string) => (await piezasLanzadas(piezaId)).length > 0;
+
 /**
  * Antes de cambiar algo de ingeniería de la pieza: si hay órdenes lanzadas con ella, guarda la versión actual y las
  * órdenes pasan a ella. `siempre` (subir la revisión) la guarda aunque no haya órdenes, como versión anterior.
@@ -51,12 +61,7 @@ export async function prepararCambio(piezaId: string, motivo: string, opciones: 
   const [p] = await db.select().from(pieza).where(eq(pieza.id, piezaId));
   if (!p || p.versionDe) return SIN_COPIA;
 
-  const lanzadas = await db
-    .select({ id: otPieza.id })
-    .from(otPieza)
-    .innerJoin(otConjunto, eq(otConjunto.id, otPieza.otConjuntoId))
-    .innerJoin(otMaquina, eq(otMaquina.id, otConjunto.otMaquinaId))
-    .where(and(eq(otPieza.piezaId, piezaId), LANZADA));
+  const lanzadas = await piezasLanzadas(piezaId);
   if (!lanzadas.length && !opciones.siempre) return SIN_COPIA;
 
   const versionId = `${piezaId}@${p.revision || "s-r"}-${crypto.randomUUID().slice(0, 6)}`;

@@ -1,3 +1,4 @@
+import { FALTA_BARRA } from "@/lib/barra-texto";
 import Link from "next/link";
 import { Icono } from "@/components/ui/Icono";
 import { Etiqueta, type Tono } from "@/components/ui/Etiqueta";
@@ -30,7 +31,7 @@ function FilaPieza({ f, grupo, borradorId, ver }: { f: Fila; grupo: Grupo; borra
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="font-mono text-[13px] text-foreground-muted">{f.codigo}</span>
           {f.marcas.map((m) => (
-            <Etiqueta key={m} tono={m === "Revisar tipo" ? "estimado" : "gris"} sinIcono>
+            <Etiqueta key={m} tono={m === "Revisar tipo" || m.startsWith(FALTA_BARRA) ? "estimado" : "gris"} sinIcono>
               {m}
             </Etiqueta>
           ))}

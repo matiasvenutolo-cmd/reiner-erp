@@ -7,7 +7,6 @@
  * terminadas?") se calcula donde ya se calculaba el estado del conjunto
  * (src/lib/data/ot.ts) — acá sólo se guarda y se lee el control en sí.
  */
-import { codigoConVariante } from "@/lib/variante";
 import { and, eq, desc, gt, inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { controlArmado, procedimiento, usuario, otConjunto, otMaquina, otPieza, stockPieza, reservaStock, movimientoStock, stockConjunto, conjunto, proyectoEvento, pieza, piezaAdjunto } from "@/lib/db/schema";
@@ -251,7 +250,7 @@ export async function armarListaPartes(otMaquinaId: string): Promise<ParteCerrad
       unicas.set(k, {
       conjuntoCodigo: f.conj?.codigo ?? f.oc.codigo,
       conjuntoNombre: f.conj?.nombre ?? "",
-      codigo: codigoConVariante(f.p.codigo, f.p.variante),
+      codigo: f.p.codigo,
       nombre: f.p.nombre,
       cantidad: f.op.cantidadNecesaria,
       numeroPlano: f.p.numeroPlano,

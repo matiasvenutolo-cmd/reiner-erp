@@ -19,9 +19,10 @@ export const HOME_POR_ROL: Record<Usuario["rol"], string> = {
 /** Áreas del menú que cada perfil ve abiertas; las demás quedan colapsadas (se abren con un toque). */
 export const AREAS_DEL_ROL: Record<Usuario["rol"], GrupoNav[]> = {
   operario: [],
-  taller: ["produccion"],
-  ingenieria: ["produccion", "admin"],
-  direccion: ["produccion"],
+  // 28/12: Tercerizados pasó a Gestión de stocks, así que esa área también queda abierta.
+  taller: ["produccion", "stock"],
+  ingenieria: ["produccion", "stock", "admin"],
+  direccion: ["produccion", "stock"],
   compras: ["stock", "produccion"],
   servicio_tecnico: ["servicio"],
 };
@@ -85,8 +86,6 @@ const NAV_ITEMS: NavEntry[] = [
   { href: "/proyectos", label: "Órdenes de trabajo", roles: STAFF, grupo: "produccion", ayuda: "Crear órdenes, ver qué hace falta y seguir cada orden" },
   { href: "/ot", label: "Órdenes de trabajo", roles: STAFF, grupo: "produccion", enMenu: false, dentroDe: "/proyectos" },
   { href: "/gestion", label: "Gestión", roles: STAFF, grupo: "produccion", ayuda: "Asignar tareas a operarios y ordenar prioridades" },
-  // Tanda 2 (05/11): Tercerizados son pasos de la hoja de ruta que salen y vuelven: va en Producción. Compras sigue entrando.
-  { href: "/tercerizados", label: "Tercerizados", roles: [...STAFF, ...COMPRAS], grupo: "produccion", ayuda: "Mandar a servicios de terceros y registrar la vuelta" },
   // Mejoras 22/11: Ingeniería va dentro de Producción. Adentro: piezas y hojas de ruta, grilla de tiempos (con el
   // importar desde Excel) y centros y procesos (capacidad, dónde se hace cada proceso y sus valores por defecto).
   { href: "/maestros", label: "Ingeniería", roles: STAFF, grupo: "produccion", ayuda: "Piezas y hojas de ruta, grilla de tiempos, centros y procesos" },
@@ -102,6 +101,8 @@ const NAV_ITEMS: NavEntry[] = [
   { href: "/stock/insumos", label: "Insumos", roles: STAFF, grupo: "stock", enMenu: false, dentroDe: "/stock" },
   // Prueba 1 (05/11): mientras dura la prueba, Julián (ingeniería) y Adrián (dirección) también entran a Compras.
   { href: "/compras", label: "Compras", roles: [...COMPRAS, "direccion", "ingenieria"], grupo: "stock", ayuda: "Cotizaciones, gastos y pagos" },
+  // Comentarios 28/12: los servicios de terceros se gestionan como una compra, al lado de Compras y Proveedores.
+  { href: "/tercerizados", label: "Tercerizados", roles: [...STAFF, ...COMPRAS], grupo: "stock", ayuda: "Servicios de terceros: cotizar, mandar con remito, registrar la vuelta y el costo" },
   { href: "/proveedores", label: "Proveedores", roles: [...STAFF, ...COMPRAS], grupo: "stock" },
 
   // Mejoras 22/11 — Ingeniería: una entrada; adentro, piezas y hojas de ruta y la grilla de tiempos (con el

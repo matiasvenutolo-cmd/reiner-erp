@@ -2,7 +2,6 @@ import Link from "next/link";
 import { textoPedido, type Eleccion, type Motivo } from "@/lib/asistente";
 import type { PedidoResuelto, PiezaAsistente } from "@/lib/data/asistente";
 import { capitalizar, numero, plural } from "@/lib/formato";
-import { codigoConVariante } from "@/lib/variante";
 
 const MOTIVO: Record<Motivo, string> = {
   modelo: "Son de otra versión de la máquina",
@@ -41,7 +40,7 @@ export function FaltaModelo({ piezas, configuracionId, puedeCompletar }: { pieza
                 <ul className="pl-5 py-1">
                   {ps.map((p) => (
                     <li key={p.id}>
-                      {capitalizar(p.nombre)} <span className="font-mono text-[13px]">{codigoConVariante(p.codigo, p.variante)}</span>
+                      {capitalizar(p.nombre)} <span className="font-mono text-[13px]">{p.codigo}</span>
                     </li>
                   ))}
                 </ul>
@@ -62,7 +61,7 @@ function Tabla({ piezas }: { piezas: PiezaAsistente[] }) {
           <tr key={p.id} className="border-t border-border">
             <td className="py-1.5 pr-3">{capitalizar(p.nombre)}</td>
             <td className="py-1.5 pr-3 font-mono text-[13px]">
-              {codigoConVariante(p.codigo, p.variante)}
+              {p.codigo}
               {p.revision ? ` · ${p.revision}` : ""}
             </td>
             <td className="py-1.5 pr-3 text-foreground-muted">{p.material ?? ""}</td>
@@ -85,7 +84,7 @@ export function Resumen({ pedido, eleccion, borradorId, cantidad, conOpciones }:
     ...pedido.piezasOpcionales.map((p): [string, string] => [capitalizar(p.nombre), eleccion.piezas?.[p.id] ? "Sí" : "No"]),
     ...pedido.grupos.map((g): [string, string] => [
       capitalizar(g.opciones[0][0].grupoNombre ?? g.opciones[0][0].nombre),
-      (g.elegida ?? []).map((p) => `${capitalizar(p.nombre)} (${codigoConVariante(p.codigo, p.variante)}${p.material ? `, ${p.material}` : ""})`).join(" + "),
+      (g.elegida ?? []).map((p) => `${capitalizar(p.nombre)} (${p.codigo}${p.material ? `, ${p.material}` : ""})`).join(" + "),
     ]),
   ];
   // Un conjunto que tenía piezas y quedó sin ninguna por el Modelo: puede ser que falte cargar las de esta versión.

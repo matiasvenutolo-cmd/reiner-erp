@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { formatearImporte, formatearFecha, formatearNumero } from "@/lib/formato";
-import { ESTADO_LABEL, type EstadoSolicitud, type Importe, type SolicitudDetalle } from "@/lib/data/gestion-compras";
+import { textoEstado, type EstadoSolicitud, type Importe, type SolicitudDetalle } from "@/lib/data/gestion-compras";
 import { Pestanas } from "@/components/ui/Pestanas";
 
 const ESTILO_ESTADO: Record<EstadoSolicitud, string> = {
@@ -12,12 +12,13 @@ const ESTILO_ESTADO: Record<EstadoSolicitud, string> = {
   recibida: "badge-terminada",
 };
 
-export function EstadoCompra({ estado }: { estado: EstadoSolicitud }) {
-  return <span className={`badge-estado ${ESTILO_ESTADO[estado]}`}>{ESTADO_LABEL[estado]}</span>;
+export function EstadoCompra({ s }: { s: { estado: EstadoSolicitud; origen: string } }) {
+  return <span className={`badge-estado ${ESTILO_ESTADO[s.estado]}`}>{textoEstado(s)}</span>;
 }
 
 /** De dónde sale la compra: una orden de trabajo o una compra general de la empresa. */
 export function OrigenCompra({ s }: { s: Pick<SolicitudDetalle, "origen" | "ot"> }) {
+  if (s.origen === "servicio") return <span className="badge-estado bg-surface-muted text-foreground">Servicio de terceros</span>;
   if (s.origen === "general") return <span className="badge-estado bg-surface-muted text-foreground">Compra general</span>;
   return (
     <span className="badge-estado bg-demo-bg text-demo-fg" title={s.ot ? `${s.ot.otMaquinaCodigo} · ${s.ot.referencia}` : undefined}>

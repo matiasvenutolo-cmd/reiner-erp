@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { getAvisosRuta } from "@/lib/data/maestros";
 import { marcarAvisoRutaVistoAction, decidirCambioAction } from "@/app/actions/maestros";
-import { codigoConVariante } from "@/lib/variante";
 
 const hora = (d: Date) => d.toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "America/Argentina/Buenos_Aires" });
 const capitalizar = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -37,7 +36,7 @@ export async function AvisosRuta({ otMaquinaId, volver }: { otMaquinaId?: string
                 <Link href={`/maestros/pieza/${encodeURIComponent(a.piezaId)}`} className="font-medium hover:underline">
                   {capitalizar(a.pieza)}
                 </Link>{" "}
-                <span className="font-mono text-xs text-foreground-muted">{codigoConVariante(a.codigo, a.variante)}</span>
+                <span className="font-mono text-xs text-foreground-muted">{a.codigo}</span>
                 {a.revision && <span className="text-foreground-muted"> · vigente: rev. {a.revision}</span>}
               </div>
               <ul className="list-disc pl-5 text-foreground-muted">

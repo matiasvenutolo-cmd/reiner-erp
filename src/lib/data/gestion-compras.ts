@@ -37,10 +37,14 @@ import {
   necesidadCompraOrden,
   conjunto,
   articuloStock,
+  servicioItem,
+  remito,
+  remitoItem,
 } from "@/lib/db/schema";
 import type { SolicitudCompra, CotizacionCompra, PagoCompra } from "@/lib/db/schema";
+import { repartirVueltas } from "@/lib/envios";
 import { getPiezasCompraPendientes, type ItemCompraPendiente } from "./produccion";
-import { registrarLlegadaPedido } from "./compras";
+import { OBS_VUELTA_TERCERIZADO, registrarLlegadaPedido } from "./compras";
 import { getEstadoYOperacionActual } from "./ot";
 import { getTipoCambioOficial, type MonedaExtranjera } from "@/lib/tipo-cambio";
 import { controlaMateriaPrima } from "./materia-prima";
@@ -91,6 +95,10 @@ export const ESTADO_LABEL: Record<EstadoSolicitud, string> = {
   recibida: "Recibida",
 };
 
+const ESTADO_SERVICIO: Partial<Record<EstadoSolicitud, string>> = { a_confirmar: "Falta mandar con remito", en_camino: "En el proveedor", recibida: "Volvió" };
+/** El estado en palabras: un servicio no se «confirma» ni «se entrega», sale y vuelve. */
+export const textoEstado = (s: { estado: EstadoSolicitud; origen: string }) => (s.origen === "servicio" && ESTADO_SERVICIO[s.estado]) || ESTADO_LABEL[s.estado];
+
 export type OrigenOt = {
   otPiezaId: string;
   otPiezaCodigo: string;
@@ -106,7 +114,23 @@ export type CotizacionConProveedor = CotizacionCompra & { proveedorNombre: strin
 
 export type Entrega = { fecha: string; resultado: "ok" | "no_ok"; observacion: string | null };
 
+export type ItemServicio = {
+  id: string;
+  otPiezaId: string | null;
+  operacionId: string | null;
+  descripcion: string;
+  cantidad: number;
+  otPiezaCodigo: string | null;
+  otMaquinaId: string | null;
+  otMaquinaCodigo: string | null;
+  volvieron: number;
+  noOk: number;
+};
+/** Servicio de un tercero (28/12): las piezas que lleva y el remito con el que salieron (null = todavía no salió). */
+export type DatosServicio = { items: ItemServicio[]; remito: { id: string; numero: number; destino: string; fecha: Date } | null; enviadas: number; volvieron: number };
+
 export type SolicitudDetalle = SolicitudCompra & {
+  servicio: DatosServicio | null;
   estado: EstadoSolicitud;
   ot: OrigenOt | null;
   cotizaciones: CotizacionConProveedor[];
@@ -143,7 +167,8 @@ export async function listarSolicitudes(soloId?: string): Promise<SolicitudDetal
   const otPiezaIds = solicitudes.map((s) => s.otPiezaId).filter((x): x is string => !!x);
   const pedidoIds = solicitudes.map((s) => s.pedidoCompraId).filter((x): x is string => !!x);
 
-  const [cotizaciones, pagos, recepciones, origenes, pedidos, llegadas, planificadas] = await Promise.all([
+  const [servicios, cotizaciones, pagos, recepciones, origenes, pedidos, llegadas, planificadas] = await Promise.all([
+    getDatosServicios(solicitudes),
     db
       .select({ c: cotizacionCompra, proveedorNombre: proveedor.razonSocial })
       .from(cotizacionCompra)
@@ -206,7 +231,10 @@ export async function listarSolicitudes(soloId?: string): Promise<SolicitudDetal
 
     let entregas: Entrega[];
     let fechaRecepcion: string | null;
-    if (s.origen === "orden_trabajo" && s.otPiezaId) {
+    const servicio = servicios.get(s.id) ?? null;
+    if (servicio) {
+      ({ entregas, fechaRecepcion } = servicio);
+    } else if (s.origen === "orden_trabajo" && s.otPiezaId) {
       // Sólo las llegadas posteriores a la confirmación de esta compra.
       entregas = s.confirmadaAt
         ? llegadas
@@ -222,6 +250,7 @@ export async function listarSolicitudes(soloId?: string): Promise<SolicitudDetal
     const confirmada = s.confirmadaAt ? fechaISO(s.confirmadaAt) : null;
     return {
       ...s,
+      servicio: servicio?.datos ?? null,
       estado: estadoDe(s, cots.length, fechaRecepcion !== null),
       ot: origenes.find((o) => o.otPiezaId === s.otPiezaId) ?? null,
       cotizaciones: cots,
@@ -237,19 +266,86 @@ export async function listarSolicitudes(soloId?: string): Promise<SolicitudDetal
   });
 }
 
+/** Lo propio de los servicios de terceros: piezas, remito y qué volvió de ese envío (con su control). */
+async function getDatosServicios(solicitudes: SolicitudCompra[]): Promise<Map<string, { datos: DatosServicio; entregas: Entrega[]; fechaRecepcion: string | null }>> {
+  const de = solicitudes.filter((s) => s.origen === "servicio");
+  if (!de.length) return new Map();
+  const remitoIds = de.map((s) => s.remitoId).filter((x): x is string => !!x);
+  const [items, remitos] = await Promise.all([
+    db
+      .select({ i: servicioItem, otPiezaCodigo: otPieza.codigo, otMaquinaId: otMaquina.id, otMaquinaCodigo: otMaquina.codigo })
+      .from(servicioItem)
+      .leftJoin(otPieza, eq(otPieza.id, servicioItem.otPiezaId))
+      .leftJoin(otConjunto, eq(otConjunto.id, otPieza.otConjuntoId))
+      .leftJoin(otMaquina, eq(otMaquina.id, otConjunto.otMaquinaId))
+      .where(inArray(servicioItem.solicitudId, de.map((s) => s.id)))
+      .orderBy(asc(servicioItem.descripcion)),
+    remitoIds.length ? db.select({ id: remito.id, numero: remito.numero, destino: remito.destino, fecha: remito.fecha }).from(remito).where(inArray(remito.id, remitoIds)) : [],
+  ]);
+  const otPiezaIds = [...new Set(items.map((x) => x.i.otPiezaId).filter((x): x is string => !!x))];
+  const [envios, vueltas] = otPiezaIds.length
+    ? await Promise.all([
+        db
+          .select({ id: remitoItem.id, remitoId: remitoItem.remitoId, otPiezaId: sql<string>`${remitoItem.otPiezaId}`, cantidad: remitoItem.cantidad, fecha: remito.fecha })
+          .from(remitoItem)
+          .innerJoin(remito, eq(remito.id, remitoItem.remitoId))
+          .where(inArray(remitoItem.otPiezaId, otPiezaIds)),
+        db
+          .select({ otPiezaId: sql<string>`${movimientoStock.otPiezaId}`, cantidad: movimientoStock.cantidad, fecha: movimientoStock.fecha, resultado: movimientoStock.controlResultado })
+          .from(movimientoStock)
+          .where(and(inArray(movimientoStock.otPiezaId, otPiezaIds), eq(movimientoStock.tipo, "ingreso"), sql`${movimientoStock.observacion} like ${`${OBS_VUELTA_TERCERIZADO}%`}`)),
+      ])
+    : [[], []];
+  const vuelto = repartirVueltas(envios, vueltas);
+
+  return new Map(
+    de.map((s) => {
+      const r = remitos.find((x) => x.id === s.remitoId) ?? null;
+      const suyos: (ItemServicio & { ultima: Date | null })[] = items
+        .filter((x) => x.i.solicitudId === s.id)
+        .map(({ i, ...ot }) => {
+          const vs = r && i.otPiezaId ? envios.filter((e) => e.remitoId === r.id && e.otPiezaId === i.otPiezaId).map((e) => vuelto.get(e.id)!) : [];
+          return {
+            id: i.id,
+            otPiezaId: i.otPiezaId,
+            operacionId: i.operacionId,
+            descripcion: i.descripcion,
+            cantidad: i.cantidad,
+            ...ot,
+            volvieron: vs.reduce((n, v) => n + v.cantidad, 0),
+            noOk: vs.reduce((n, v) => n + v.noOk, 0),
+            ultima: vs.map((v) => v.ultima).filter((x): x is Date => !!x).sort((a, b) => b.getTime() - a.getTime())[0] ?? null,
+          };
+        });
+      // Las piezas que no son de una orden (o cuya orden se eliminó) no tienen vuelta para seguir: no la frenan.
+      const conSeguimiento = suyos.filter((i) => i.otPiezaId);
+      const completo = !!r && conSeguimiento.every((i) => i.volvieron >= i.cantidad);
+      const ultima = conSeguimiento.map((i) => i.ultima).filter((x): x is Date => !!x).sort((a, b) => b.getTime() - a.getTime())[0];
+      const datos: DatosServicio = {
+        items: suyos,
+        remito: r,
+        enviadas: conSeguimiento.reduce((n, i) => n + i.cantidad, 0),
+        volvieron: conSeguimiento.reduce((n, i) => n + i.volvieron, 0),
+      };
+      const entregas: Entrega[] = conSeguimiento.filter((i) => i.volvieron && i.ultima).map((i) => ({ fecha: fechaISO(i.ultima!), resultado: i.noOk ? "no_ok" : "ok", observacion: `${i.descripcion} × ${i.volvieron}` }));
+      return [s.id, { datos, entregas, fechaRecepcion: completo ? fechaISO(ultima ?? r!.fecha) : null }];
+    }),
+  );
+}
+
 export async function getSolicitud(id: string): Promise<SolicitudDetalle | null> {
   return (await listarSolicitudes(id))[0] ?? null;
 }
 
-async function exigirSolicitud(id: string): Promise<SolicitudDetalle> {
+export async function exigirSolicitud(id: string): Promise<SolicitudDetalle> {
   const s = await getSolicitud(id);
   if (!s) throw new Error("Esa compra no existe.");
   if (s.estado === "anulada") throw new Error("Esa compra está anulada.");
   return s;
 }
 
-async function siguienteNumero(): Promise<number> {
-  const [fila] = await db.select({ n: max(solicitudCompra.numero) }).from(solicitudCompra);
+export async function siguienteNumero(tx: Pick<typeof db, "select"> = db): Promise<number> {
+  const [fila] = await tx.select({ n: max(solicitudCompra.numero) }).from(solicitudCompra);
   return (fila?.n ?? 0) + 1;
 }
 
@@ -449,7 +545,7 @@ export type DatosCotizacion = {
 };
 
 /** Tipo de cambio oficial para la fecha de la cotización: de la moneda extranjera cotizada, o del dólar si es en pesos. */
-async function tipoCambioPara(moneda: Moneda, fecha: string) {
+export async function tipoCambioPara(moneda: Moneda, fecha: string) {
   const extranjera: MonedaExtranjera = moneda === "EUR" ? "EUR" : "USD";
   return getTipoCambioOficial(extranjera, fecha);
 }
@@ -538,6 +634,7 @@ export async function elegirCotizacion(solicitudId: string, cotizacionId: string
 /** Compra confirmada al proveedor. Si es una necesidad de OT, queda como pedido en Stock → Compras. */
 export async function confirmarCompra(solicitudId: string, fecha: string, usuarioId: string): Promise<void> {
   const s = await exigirSolicitud(solicitudId);
+  if (s.origen === "servicio") throw new Error("Un servicio se confirma al mandar las piezas con su remito, desde Tercerizados.");
   if (s.confirmadaAt) throw new Error("Esta compra ya está confirmada.");
   if (!s.elegida) throw new Error("Primero elegí la cotización con la que se compra.");
   const cuando = new Date(`${fecha || hoyISO()}T12:00:00-03:00`);
@@ -573,6 +670,7 @@ export async function registrarRecepcion(
   usuarioId: string,
 ): Promise<void> {
   const s = await exigirSolicitud(solicitudId);
+  if (s.origen === "servicio") throw new Error("La vuelta de un servicio se registra desde Tercerizados.");
   if (!s.confirmadaAt) throw new Error("Primero confirmá la compra al proveedor.");
   if (s.fechaRecepcion) throw new Error("Esta compra ya se recibió.");
   if (s.origen === "orden_trabajo" && !compraSinOrden(s)) {

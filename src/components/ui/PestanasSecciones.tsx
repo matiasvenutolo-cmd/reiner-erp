@@ -36,7 +36,7 @@ export function PestanasTercerizados({ actual }: { actual: string }) {
     <Pestanas
       actual={actual}
       items={[
-        { href: "/tercerizados", label: "Envíos y vueltas" },
+        { href: "/tercerizados", label: "Servicios" },
         { href: "/remitos", label: "Remitos" },
       ]}
     />

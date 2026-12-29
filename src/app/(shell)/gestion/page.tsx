@@ -19,7 +19,6 @@ import { resolverAvisoAction } from "@/app/actions/operario";
 import { AvisosRuta } from "@/components/orden/AvisosRuta";
 import { AvisoBarras } from "@/components/barras/AvisoBarras";
 import { getAvisosReorden, sugeridoReponer } from "@/lib/data/stock";
-import { codigoConVariante } from "@/lib/variante";
 
 export const dynamic = "force-dynamic";
 
@@ -121,7 +120,7 @@ async function AvisoReorden() {
           <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
             <span className="flex-1 min-w-48">
               <span className="font-medium">{p.nombre.charAt(0).toUpperCase() + p.nombre.slice(1)}</span>{" "}
-              <span className="font-mono text-xs text-foreground-muted">{codigoConVariante(p.codigo, p.variante)}</span>
+              <span className="font-mono text-xs text-foreground-muted">{p.codigo}</span>
             </span>
             <span className="text-xs tabular-nums">
               {p.libre} libre{p.libre === 1 ? "" : "s"} · punto {p.punto}

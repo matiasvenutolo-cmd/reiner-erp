@@ -14,7 +14,6 @@ import { Etiqueta, ESTADO_STOCK } from "@/components/ui/Etiqueta";
 import { capitalizar, numero } from "@/lib/formato";
 import { textoPedido } from "@/lib/asistente";
 import { getListaPiezasTerminadas, sugeridoReponer } from "@/lib/data/stock";
-import { codigoConVariante } from "@/lib/variante";
 import { getConjuntos, getConfiguraciones } from "@/lib/data/maestros";
 
 export const dynamic = "force-dynamic";
@@ -212,7 +211,7 @@ export default async function StockFinalizadoPage({
                           {capitalizar(p.nombre)}
                         </Link>
                         <div className="flex flex-wrap items-center gap-2">
-                          <Codigo valor={codigoConVariante(p.codigo, p.variante)} />
+                          <Codigo valor={p.codigo} />
                           {origenDe.get(p.id) && <span className="text-xs text-foreground-muted">salió de {origenDe.get(p.id)}</span>}
                         </div>
                       </td>

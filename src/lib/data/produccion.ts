@@ -429,6 +429,9 @@ export type ItemAfueraTercerizado = {
   /** Mandadas con remito en este paso y vueltas ya registradas (OK o NO OK). */
   cantidadEnviada: number;
   cantidadRecibida: number;
+  /** Las que siguen en el proveedor, y las que están en planta para mandar (también las que volvieron NO OK y se rehacen). */
+  afuera: number;
+  enPlanta: number;
   /** Remito con el que salió a este paso tercerizado — null si todavía está en planta, lista para mandar. */
   remito: { id: string; numero: number; fecha: Date; destino: string } | null;
 };
@@ -479,6 +482,9 @@ export async function getPiezasAfueraTercerizado(): Promise<ItemAfueraTercerizad
     // Prueba 19/11: las vueltas de este paso son las posteriores a su primer remito. Con dos tercerizados seguidos
     // (Chavetero → Cromado) la vuelta del anterior quedaba dentro del rango y se contaba como de éste.
     const desdeRemito = remitosDelPaso.length ? Math.min(...remitosDelPaso.map((r) => r.fecha.getTime())) : Infinity;
+    const cantidadEnviada = remitosDelPaso.reduce((s, r) => s + r.cantidad, 0);
+    const cantidadRecibida = vueltas.filter((v) => v.otPiezaId === fila.otPieza.id && v.fecha.getTime() >= desdeRemito).reduce((s, v) => s + v.cantidad, 0);
+    const afuera = Math.max(0, cantidadEnviada - cantidadRecibida);
     return {
       otPiezaId: fila.otPieza.id,
       otPiezaCodigo: fila.otPieza.codigo,
@@ -490,10 +496,10 @@ export async function getPiezasAfueraTercerizado(): Promise<ItemAfueraTercerizad
       procesoNombre: routing[posActual].procesoNombre,
       operacionId: routing[posActual].id,
       cantidad: cantidadActual,
-      cantidadEnviada: remitosDelPaso.reduce((s, r) => s + r.cantidad, 0),
-      cantidadRecibida: vueltas
-        .filter((v) => v.otPiezaId === fila.otPieza.id && v.fecha.getTime() >= desdeRemito)
-        .reduce((s, v) => s + v.cantidad, 0),
+      cantidadEnviada,
+      cantidadRecibida,
+      afuera,
+      enPlanta: Math.max(0, cantidadActual - afuera),
       remito:
         remitosDelPaso
           .sort((a, b) => b.fecha.getTime() - a.fecha.getTime())

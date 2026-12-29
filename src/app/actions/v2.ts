@@ -1,7 +1,5 @@
 "use server";
-import { prepararCambio } from "@/lib/data/versiones";
 import { registrarCambioPieza } from "@/lib/data/maestros";
-import { puedeEditarMaestros } from "@/lib/permisos";
 
 import { redirect } from "next/navigation";
 import { plural } from "@/lib/formato";
@@ -169,7 +167,7 @@ async function variantesDescartadas(fd: FormData, otMaquinaId: string): Promise<
   const previas = t(fd, "descartarVariantes").split(",").filter(Boolean);
   const elegidas = [...fd.entries()].filter(([k]) => k.startsWith("variante__")).map(([, v]) => String(v));
   const filas = await db
-    .select({ id: otPieza.id, otConjuntoId: otPieza.otConjuntoId, codigo: pieza.codigo, variante: pieza.variante, necesaria: otPieza.cantidadNecesaria })
+    .select({ id: otPieza.id, otConjuntoId: otPieza.otConjuntoId, codigo: pieza.codigo, variante: pieza.variante, material: pieza.material, necesaria: otPieza.cantidadNecesaria })
     .from(otPieza)
     .innerJoin(pieza, eq(pieza.id, otPieza.piezaId))
     .innerJoin(otConjunto, eq(otConjunto.id, otPieza.otConjuntoId))
@@ -178,7 +176,7 @@ async function variantesDescartadas(fd: FormData, otMaquinaId: string): Promise<
   const descartar = [...previas];
   for (const [, xs] of grupos) {
     const elegida = xs.find((x) => elegidas.includes(x.id));
-    if (!elegida) throw new Error(`Elegí qué variante lleva la orden (${xs[0].codigo}: ${xs.map((x) => x.variante).join(" o ")}).`);
+    if (!elegida) throw new Error(`Elegí en qué material va ${xs[0].codigo}: ${xs.map((x) => x.material ?? "sin material").join(" o ")}.`);
     descartar.push(...xs.filter((x) => x.id !== elegida.id).map((x) => x.id));
   }
   return descartar;
@@ -549,47 +547,6 @@ export async function usarTiempoMedidoAction(fd: FormData) {
   await correr(t(fd, "volver") || "/maestros", async () => {
     await db.update(operacion).set({ minPorUnidad: n(fd, "minPorUnidad"), setupMin: n(fd, "setupMin"), tiempoOrigen: "medido" }).where(eq(operacion.id, t(fd, "operacionId")));
     return "Se usa el tiempo medido para este paso.";
-  });
-}
-
-export async function guardarArticuloPiezaAction(fd: FormData) {
-  const u = await getUsuarioDePlanta();
-  // Comentarios 03/12: piezas y hojas de ruta las edita sólo ingeniería.
-  if (!puedeEditarMaestros(u.rol)) throw new Error("Los datos de la pieza los modifica ingeniería.");
-  const id = t(fd, "piezaId");
-  await correr(`/maestros/pieza/${id}`, async () => {
-    const clase = ["fabricada", "a_medida", "comercial"].includes(t(fd, "clase")) ? t(fd, "clase") : "fabricada";
-    const [antes] = await db.select({ clase: pieza.clase, material: pieza.material, materialCantidad: pieza.materialCantidad, materialUnidad: pieza.materialUnidad }).from(pieza).where(eq(pieza.id, id));
-    // Comentarios 04/12: cambiar la clase o la materia prima (no completarla) es un cambio para las órdenes lanzadas.
-    const materialNuevo = t(fd, "material") || null;
-    const cambia =
-      !!antes &&
-      (antes.clase !== clase ||
-        (!!antes.material && antes.material !== materialNuevo) ||
-        (antes.materialCantidad != null && antes.materialCantidad !== n(fd, "materialCantidad")) ||
-        (!!antes.materialUnidad && antes.materialUnidad !== (t(fd, "materialUnidad") || null)));
-    if (cambia) await prepararCambio(id, "Antes del cambio de tipo o materia prima");
-    await db
-      .update(pieza)
-      .set({
-        // Comentarios 03/12: un solo dato. La clase define también si se fabrica o se compra (antes eran dos campos
-        // que podían contradecirse y la pieza aparecía "A comprar" con hoja de ruta propia).
-        clase,
-        tipo: clase === "fabricada" ? "fabricada" : "comprada",
-        claseSugerida: null,
-        material: t(fd, "material") || null,
-        materialCantidad: n(fd, "materialCantidad"),
-        materialUnidad: t(fd, "materialUnidad") || null,
-        materialDeStock: fd.has("materialDeStock"),
-        proveedorHabitualId: t(fd, "proveedorHabitualId") || null,
-        plazoCompraDias: n(fd, "plazoCompraDias"),
-      })
-      .where(eq(pieza.id, id));
-    const nombreClase: Record<string, string> = { fabricada: "se fabrica en REINER", a_medida: "a medida (la fabrica un proveedor)", comercial: "comercial (se compra hecha)" };
-    if (antes && antes.clase !== clase) await registrarCambioPieza(id, u.id, `Tipo: ${nombreClase[antes.clase] ?? antes.clase} → ${nombreClase[clase]}`, { avisarOrdenes: true });
-    if (antes && (antes.material ?? "") !== (t(fd, "material") || "")) await registrarCambioPieza(id, u.id, `Materia prima: ${antes.material || "—"} → ${t(fd, "material") || "—"}`, { avisarOrdenes: !!antes.material });
-    else if (cambia && antes.clase === clase) await registrarCambioPieza(id, u.id, `Materia prima: cantidad o unidad cambiada`, { avisarOrdenes: true });
-    return "Tipo de artículo y materia prima guardados.";
   });
 }
 

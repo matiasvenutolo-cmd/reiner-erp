@@ -4,55 +4,31 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "@/lib/revalidar";
 import { getUsuarioDePlanta } from "@/lib/session";
 import {
-  actualizarDescripcionOperacion,
-  actualizarProcesoOperacion,
-  actualizarCentroOperacion,
-  agregarOperacion,
-  eliminarOperacion,
-  moverOperacion,
-  actualizarTipoPieza,
-  actualizarStockMinimoPieza,
   crearNotaPieza,
   crearAdjuntoPieza,
   getAdjuntoPieza,
   eliminarAdjuntoPieza,
   archivoEnUso,
-  getPieza,
   crearPiezaEnConjunto,
   actualizarCantidadEnConfiguracion,
   quitarPiezaDeConfiguracion,
   archivarPiezaEnConfiguracion,
-  getRoutingPieza,
   marcarOpcional,
   quitarConjuntoDeConfiguracion,
-  nombreCentro,
   marcarAvisoRutaVisto,
   crearConjunto,
   renombrarConjunto,
   crearMaquinaCopiando,
   renombrarMaquina,
   restaurarPiezaEnConfiguracion,
-  registrarCambioPieza,
-  describirOperacion,
 } from "@/lib/data/maestros";
 import { subirAdjunto, eliminarAdjunto } from "@/lib/blob";
 import { puedeEditarMaestros } from "@/lib/permisos";
 import { entrarAlPlanSolas } from "@/lib/data/entrada-plan";
-import { crearEnOtroMaterial, crearGrupo, eliminarGrupo, guardarDatosPieza, guardarModelos, marcarConjuntoOpcional, ponerEnGrupo, renombrarGrupo } from "@/lib/data/ingenieria";
-import { prepararCambio, decidirCambio, type CambioPreparado } from "@/lib/data/versiones";
-
-/** Un rechazo esperable (ej. borrar un paso ya trabajado) vuelve a la ficha con el motivo, no a una pantalla de error. */
-async function conErrorEnPieza(piezaId: string, fn: () => Promise<void>) {
-  let error: string | null = null;
-  try {
-    await fn();
-  } catch (e) {
-    error = e instanceof Error ? e.message : "No se pudo guardar.";
-  }
-  if (error) redirect(`/maestros/pieza/${piezaId}?error=${encodeURIComponent(error)}`);
-  revalidatePath(`/maestros/pieza/${piezaId}`);
-  redirect(`/maestros/pieza/${piezaId}`); // limpia el mensaje de un intento anterior
-}
+import { crearEnOtroMaterial, crearGrupo, eliminarGrupo, guardarModelos, marcarConjuntoOpcional, ponerEnGrupo, renombrarGrupo } from "@/lib/data/ingenieria";
+import { decidirCambio } from "@/lib/data/versiones";
+import { guardarFicha } from "@/lib/data/ficha";
+import type { Ficha } from "@/lib/ficha-pieza";
 
 /** Chequeo del lado del servidor: una server action se puede invocar aunque
  * la pantalla no muestre el formulario, así que ocultarlo no alcanza. */
@@ -62,41 +38,23 @@ async function exigirEditorMaestros() {
   return usuario;
 }
 
-/** Versiones (diciembre 2026): "Campo: antes → después" en el historial de la pieza, si cambió algo. */
-async function anotarCambio(piezaId: string, usuarioId: string, campo: string, antes: string | null | undefined, despues: string | null | undefined) {
-  if ((antes ?? "") === (despues ?? "")) return;
-  // Completar un dato que faltaba no es un cambio para las órdenes; cambiar uno que ya estaba, sí (comentarios 04/12).
-  await registrarCambioPieza(piezaId, usuarioId, `${campo}: ${antes || "—"} → ${despues || "—"}`, { avisarOrdenes: !!antes });
-}
-
 /**
- * Comentarios 04/12 — antes de un cambio de ingeniería: si la pieza ya está en órdenes lanzadas, se guarda la versión
- * actual y esas órdenes siguen con ella hasta que producción decida. Completar un dato que faltaba no cuenta.
+ * Comentarios 28/12 — un solo Guardar para toda la ficha: datos, materia prima y hoja de ruta. Si algo está mal vuelve el
+ * motivo y en pantalla no se pierde nada de lo cargado.
  */
-async function antesDeCambiar(piezaId: string, motivo: string, cambia = true): Promise<CambioPreparado> {
-  if (!cambia) return { op: (id) => id, versionId: null };
-  return prepararCambio(piezaId, motivo);
-}
-
-/**
- * Reunión 23/12 — los datos de la pieza se guardan juntos: código (se edita directo), versión, plano, material y
- * Modelo, que en las piezas de una máquina PS es obligatorio.
- */
-export async function guardarDatosPiezaAction(formData: FormData) {
+export async function guardarFichaAction(piezaId: string, vista: string, ficha: Ficha): Promise<{ error: string }> {
   const u = await exigirEditorMaestros();
-  const t = (k: string) => String(formData.get(k) ?? "");
-  const piezaId = t("piezaId");
-  const volver = `/maestros/pieza/${encodeURIComponent(piezaId)}`;
   let guardados: string[];
   try {
-    guardados = await guardarDatosPieza(piezaId, { codigo: t("codigo"), material: t("material"), numeroPlano: t("numeroPlano"), revision: t("revision"), tamano: t("tamano"), instrumentacion: t("instrumentacion") }, u.id);
+    guardados = await guardarFicha(piezaId, vista, ficha, u.id);
     // Con plano y revisión, las piezas de órdenes activas que sólo esperaban eso entran solas al plan.
     if (guardados.length) await entrarAlPlanSolas({ piezaId }, u.id);
   } catch (e) {
-    redirect(`${volver}?error=${msj(e, "No se pudieron guardar los datos.")}`);
+    if (!(e instanceof Error) || e.message.startsWith("Failed query")) console.error(e);
+    return { error: decodeURIComponent(msj(e, "No se pudo guardar.")) };
   }
-  revalidatePath("/maestros", "layout");
-  redirect(`${volver}?ok=${encodeURIComponent(guardados.length ? `Guardado: ${guardados.join(", ").toLowerCase()}.` : "No había cambios para guardar.")}`);
+  revalidatePath("/", "layout");
+  redirect(`/maestros/pieza/${encodeURIComponent(piezaId)}?ok=${encodeURIComponent(guardados.length ? `Guardado: ${guardados.join(", ")}.` : "No había cambios para guardar.")}`);
 }
 
 /** Completar el Modelo de varias piezas del conjunto a la vez. */
@@ -171,118 +129,6 @@ export async function ponerEnGrupoAction(formData: FormData) {
     await ponerEnGrupo(piezaId, grupoId, u.id, junto);
     return grupoId ? (junto ? "Listo: esas piezas van juntas, como una sola opción." : "Listo: la pieza es una opción del grupo.") : "La pieza salió del grupo: ahora va siempre en el conjunto.";
   });
-}
-
-export async function actualizarTipoPiezaAction(formData: FormData) {
-  const u = await exigirEditorMaestros();
-  const piezaId = String(formData.get("piezaId") ?? "");
-  const tipo = String(formData.get("tipo") ?? "");
-  if (!piezaId || (tipo !== "fabricada" && tipo !== "comprada")) throw new Error("Datos inválidos.");
-
-  const antes = await getPieza(piezaId);
-  await antesDeCambiar(piezaId, "Antes del cambio de tipo", antes?.tipo !== tipo);
-  await actualizarTipoPieza(piezaId, tipo);
-  const nombre = (t?: string | null) => (t === "comprada" ? "se compra" : t ? "se fabrica" : null);
-  await anotarCambio(piezaId, u.id, "Tipo", nombre(antes?.tipo), nombre(tipo));
-  revalidatePath(`/maestros/pieza/${piezaId}`);
-  // Se revalida todo el árbol de Maestros: una pieza puede aparecer en más
-  // de una máquina/conjunto (compra/fabricación es un atributo de la pieza,
-  // no de dónde se la ve — ver `getResumenConjuntosDeConfiguracion`).
-  revalidatePath("/maestros", "layout");
-}
-
-export async function actualizarStockMinimoAction(formData: FormData) {
-  await exigirEditorMaestros();
-  const piezaId = String(formData.get("piezaId") ?? "");
-  const stockMinimo = Number(formData.get("stockMinimo"));
-  if (!piezaId || !Number.isFinite(stockMinimo) || stockMinimo < 0) throw new Error("Datos inválidos.");
-
-  await actualizarStockMinimoPieza(piezaId, stockMinimo);
-  revalidatePath(`/maestros/pieza/${piezaId}`);
-  revalidatePath("/stock");
-}
-
-export async function actualizarDescripcionOperacionAction(formData: FormData) {
-  const u = await exigirEditorMaestros();
-  const operacionId = String(formData.get("operacionId") ?? "");
-  const piezaId = String(formData.get("piezaId") ?? "");
-  const descripcion = String(formData.get("descripcion") ?? "").trim();
-  if (!operacionId || !piezaId) throw new Error("Falta la operación.");
-
-  const c = await antesDeCambiar(piezaId, "Antes del cambio de hoja de ruta");
-  const op = c.op(operacionId);
-  await actualizarDescripcionOperacion(op, descripcion);
-  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: descripción del ${await describirOperacion(op)}${descripcion ? ` → «${descripcion}»` : " borrada"}`, { avisarOrdenes: true });
-  revalidatePath(`/maestros/pieza/${piezaId}`);
-}
-
-export async function actualizarProcesoOperacionAction(formData: FormData) {
-  const u = await exigirEditorMaestros();
-  const operacionId = String(formData.get("operacionId") ?? "");
-  const piezaId = String(formData.get("piezaId") ?? "");
-  const procesoId = String(formData.get("procesoId") ?? "");
-  if (!operacionId || !piezaId || !procesoId) throw new Error("Falta la operación o el proceso.");
-
-  const antes = await describirOperacion(operacionId);
-  await conErrorEnPieza(piezaId, async () => {
-    const op = (await antesDeCambiar(piezaId, "Antes del cambio de hoja de ruta")).op(operacionId);
-    await actualizarProcesoOperacion(op, procesoId);
-    await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: ${antes} → ${(await describirOperacion(op)).replace(/^paso \d+ · /, "")}`, { avisarOrdenes: true });
-  });
-}
-
-export async function actualizarCentroOperacionAction(formData: FormData) {
-  const u = await exigirEditorMaestros();
-  const operacionId = String(formData.get("operacionId") ?? "");
-  const piezaId = String(formData.get("piezaId") ?? "");
-  const centroTrabajoId = String(formData.get("centroTrabajoId") ?? "") || null;
-  if (!operacionId || !piezaId) throw new Error("Falta la operación.");
-
-  const op = (await antesDeCambiar(piezaId, "Antes del cambio de hoja de ruta")).op(operacionId);
-  await actualizarCentroOperacion(op, centroTrabajoId);
-  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: centro del ${await describirOperacion(op)} → ${(await nombreCentro(centroTrabajoId)) ?? "el del proceso"}`, { avisarOrdenes: true });
-  revalidatePath(`/maestros/pieza/${piezaId}`);
-}
-
-export async function agregarOperacionAction(formData: FormData) {
-  const u = await exigirEditorMaestros();
-  const piezaId = String(formData.get("piezaId") ?? "");
-  const procesoId = String(formData.get("procesoId") ?? "");
-  if (!piezaId || !procesoId) throw new Error("Elegí un proceso.");
-
-  // Agregar el primer paso es completar la hoja de ruta; agregar a una que ya tenía pasos es un cambio.
-  await antesDeCambiar(piezaId, "Antes del cambio de hoja de ruta", (await getRoutingPieza(piezaId)).length > 0);
-  const nueva = await agregarOperacion({ piezaId, procesoId });
-  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: paso agregado (${await describirOperacion(nueva)})`, { avisarOrdenes: true });
-  revalidatePath(`/maestros/pieza/${piezaId}`);
-}
-
-export async function eliminarOperacionAction(formData: FormData) {
-  const u = await exigirEditorMaestros();
-  const operacionId = String(formData.get("operacionId") ?? "");
-  const piezaId = String(formData.get("piezaId") ?? "");
-  if (!operacionId || !piezaId) throw new Error("Falta la operación.");
-
-  const antes = await describirOperacion(operacionId);
-  await conErrorEnPieza(piezaId, async () => {
-    const op = (await antesDeCambiar(piezaId, "Antes del cambio de hoja de ruta")).op(operacionId);
-    await eliminarOperacion(op);
-    await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: paso eliminado (${antes})`, { avisarOrdenes: true });
-  });
-}
-
-export async function moverOperacionAction(formData: FormData) {
-  const u = await exigirEditorMaestros();
-  const operacionId = String(formData.get("operacionId") ?? "");
-  const piezaId = String(formData.get("piezaId") ?? "");
-  const direccion = String(formData.get("direccion") ?? "");
-  if (!operacionId || !piezaId || (direccion !== "arriba" && direccion !== "abajo")) throw new Error("Datos inválidos.");
-
-  const antes = await describirOperacion(operacionId);
-  const op = (await antesDeCambiar(piezaId, "Antes del cambio de hoja de ruta")).op(operacionId);
-  await moverOperacion(op, direccion);
-  await registrarCambioPieza(piezaId, u.id, `Hoja de ruta: ${antes} movido ${direccion === "arriba" ? "antes" : "después"} (ahora ${(await describirOperacion(op)).split(" · ")[0]})`, { avisarOrdenes: true });
-  revalidatePath(`/maestros/pieza/${piezaId}`);
 }
 
 export async function crearNotaPiezaAction(formData: FormData) {
@@ -458,12 +304,12 @@ export async function renombrarMaquinaAction(formData: FormData) {
   await exigirEditorMaestros();
   const id = String(formData.get("configuracionId") ?? "");
   try {
-    await renombrarMaquina(id, String(formData.get("nombre") ?? ""));
+    await renombrarMaquina(id, String(formData.get("codigo") ?? ""), String(formData.get("nombre") ?? ""));
   } catch (e) {
-    redirect(`/maestros/${id}?error=${msj(e, "No se pudo renombrar.")}`);
+    redirect(`/maestros/${id}?error=${msj(e, "No se pudo guardar.")}`);
   }
   revalidatePath("/", "layout");
-  redirect(`/maestros/${id}`);
+  redirect(`/maestros/${id}?ok=${encodeURIComponent("Nombre y código de la máquina guardados.")}`);
 }
 
 /** Comentarios 03/12: «Entendido» en el aviso de cambio de hoja de ruta (Gestión o la pantalla de la orden). */

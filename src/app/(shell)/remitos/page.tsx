@@ -2,13 +2,16 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { PestanasTercerizados } from "@/components/ui/PestanasSecciones";
 import Link from "next/link";
 import { listarRemitos } from "@/lib/data/remitos";
+import { listarSolicitudes } from "@/lib/data/gestion-compras";
+import { formatearImporte } from "@/lib/formato";
 
 export default async function RemitosPage() {
-  const remitos = await listarRemitos();
+  const [remitos, solicitudes] = await Promise.all([listarRemitos(), listarSolicitudes()]);
+  const costoDe = new Map(solicitudes.filter((s) => s.remitoId && s.elegida).map((s) => [s.remitoId, s.elegida!.importe]));
 
   return (
     <div className="space-y-6">
-      <PageHeader titulo="Tercerizados" descripcion="Remitos: todos los envíos registrados. Un remito nuevo se arma en Envíos y vueltas.">
+      <PageHeader titulo="Tercerizados" descripcion="Remitos: todos los envíos registrados. Un remito nuevo se arma en Servicios.">
         <PestanasTercerizados actual="/remitos" />
       </PageHeader>
 
@@ -26,6 +29,7 @@ export default async function RemitosPage() {
                 <th className="text-left px-4 py-2 font-medium">Destino</th>
                 <th className="text-right px-4 py-2 font-medium">Piezas</th>
                 <th className="text-right px-4 py-2 font-medium">Unidades</th>
+                <th className="text-right px-4 py-2 font-medium">Costo del servicio</th>
                 <th className="text-left px-4 py-2 font-medium">Generado por</th>
                 <th></th>
               </tr>
@@ -40,6 +44,15 @@ export default async function RemitosPage() {
                   <td className="px-4 py-2.5">{r.destino}</td>
                   <td className="px-4 py-2.5 text-right tabular-nums">{r.cantidadItems}</td>
                   <td className="px-4 py-2.5 text-right tabular-nums">{r.cantidadPiezas}</td>
+                  <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                    {costoDe.has(r.id) ? (
+                      costoDe.get(r.id)!.total === 0 ? "Sin cargo" : formatearImporte(costoDe.get(r.id)!.total, costoDe.get(r.id)!.moneda)
+                    ) : (
+                      <Link href={`/remitos/${r.id}`} className="text-xs text-accent hover:underline">
+                        Cargar costo
+                      </Link>
+                    )}
+                  </td>
                   <td className="px-4 py-2.5 text-foreground-muted">{r.usuarioNombre}</td>
                   <td className="px-4 py-2.5 text-right">
                     <Link href={`/remitos/${r.id}`} className="text-xs text-accent hover:underline">

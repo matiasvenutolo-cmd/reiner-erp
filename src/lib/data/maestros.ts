@@ -7,7 +7,7 @@
  * un array en memoria cargado de fixtures JSON — la firma de cada función
  * no cambió, así que ninguna pantalla tuvo que tocarse (ver docs/01 §6).
  */
-import { and, eq, inArray, asc, desc, or, sql, isNull } from "drizzle-orm";
+import { and, eq, inArray, asc, desc, or, sql, isNull, ne } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   modelo,
@@ -28,9 +28,6 @@ import {
   otMaquina,
   avisoRuta,
   montajeConjunto,
-  colaTarea,
-  centroTrabajo,
-  registroOperacion,
 } from "@/lib/db/schema";
 import { modeloCompleto } from "@/lib/modelo-pieza";
 import { avisarCambioAOrdenes } from "./versiones";
@@ -140,45 +137,12 @@ export async function getPieza(id: string): Promise<Pieza | undefined> {
   return row;
 }
 
-/** Marca una pieza como sólo de compra o de fabricación (Release 3, pedido
- * del cliente — docs/06-backlog-release-3.md §7: "Compra Chiapas soporte
- * Wiper" no debería tratarse igual que una pieza que hay que fabricar).
- * `pieza.tipo` ya existía en el schema pero la migración del Excel siempre
- * cargó "fabricada" — no había forma de derivarlo del origen, así que se
- * deja como toggle manual que ingeniería va corrigiendo. */
-export async function actualizarTipoPieza(piezaId: string, tipo: "fabricada" | "comprada"): Promise<void> {
-  // Comentarios 03/12: tipo y clase van juntos (una pieza "se compra" no puede quedar con clase "fabricada").
-  const [p] = await db.select({ clase: pieza.clase }).from(pieza).where(eq(pieza.id, piezaId));
-  const clase = tipo === "fabricada" ? "fabricada" : p?.clase === "a_medida" ? "a_medida" : "comercial";
-  await db.update(pieza).set({ tipo, clase }).where(eq(pieza.id, piezaId));
-}
-
-/** Mínimo de stock (RF sugerido, Fase 2) — quedó siempre en 0 desde la
- * migración del Excel (`scripts/migrate-excel.ts` lo hardcodea), así que
- * la alerta de "por debajo del mínimo" en /stock nunca tenía nada para
- * mostrar. Editable acá para que ingeniería lo vaya cargando de verdad. */
-export async function actualizarStockMinimoPieza(piezaId: string, stockMinimo: number): Promise<void> {
-  await db.update(pieza).set({ stockMinimo }).where(eq(pieza.id, piezaId));
-}
-
-export async function actualizarDescripcionOperacion(operacionId: string, descripcion: string): Promise<void> {
-  await db
-    .update(operacion)
-    .set({ descripcion: descripcion || null })
-    .where(eq(operacion.id, operacionId));
-}
-
 /**
  * Hoja de ruta editable de verdad (devolución del cliente: "todos los
  * campos de las piezas deberían ser editables... hojas de ruta") — antes
  * sólo se podía tocar el texto de `descripcion`, no agregar, quitar,
  * reordenar operaciones ni cambiar a qué proceso corresponde cada una.
  */
-/** Centro de trabajo para una operación de una pieza puntual; null vuelve al del tipo de operación. */
-export async function actualizarCentroOperacion(operacionId: string, centroTrabajoId: string | null): Promise<void> {
-  await db.update(operacion).set({ centroTrabajoId }).where(eq(operacion.id, operacionId));
-}
-
 /** Qué cuelga de un paso de la hoja de ruta: trabajo registrado en taller (o
  * compras/tercerizados cerrados), días planificados y controles de calidad. */
 export async function getUsoDeOperacion(operacionId: string): Promise<{ registros: number; asignaciones: number; controles: number }> {
@@ -188,69 +152,6 @@ export async function getUsoDeOperacion(operacionId: string): Promise<{ registro
       (select count(*) from asignacion_trabajo where operacion_id = ${operacionId})::int as asignaciones,
       (select count(*) from control_calidad where operacion_id = ${operacionId})::int as controles`);
   return filas[0];
-}
-
-/** No se cambia el tipo de un paso que ya se trabajó: su historial (tiempos,
- * paradas, piezas) quedaría a nombre de otra operación. Para corregirlo se
- * agrega el paso correcto y éste queda como estaba. */
-export async function actualizarProcesoOperacion(operacionId: string, procesoId: string): Promise<void> {
-  const uso = await getUsoDeOperacion(operacionId);
-  if (uso.registros > 0) {
-    throw new Error("Ese paso ya tiene trabajo registrado: cambiarle la operación reescribiría su historial. Agregá el paso correcto en su lugar.");
-  }
-  await db.update(operacion).set({ procesoId }).where(eq(operacion.id, operacionId));
-}
-
-export async function agregarOperacion(input: { piezaId: string; procesoId: string }): Promise<string> {
-  const existentes = await db.select({ secuencia: operacion.secuencia }).from(operacion).where(eq(operacion.piezaId, input.piezaId));
-  const siguienteSecuencia = existentes.length ? Math.max(...existentes.map((o) => o.secuencia)) + 1 : 1;
-  const id = `${input.piezaId}-op-${crypto.randomUUID().slice(0, 8)}`;
-  await db.insert(operacion).values({ id, piezaId: input.piezaId, procesoId: input.procesoId, secuencia: siguienteSecuencia });
-  return id;
-}
-
-/** Sólo un paso que nada usa: si taller ya lo trabajó, está planificado o
- * tiene controles, borrarlo perdería ese historial (antes lo frenaba la FK
- * con un error crudo; ahora se explica antes de intentar). */
-export async function eliminarOperacion(operacionId: string): Promise<void> {
-  const [op] = await db.select({ piezaId: operacion.piezaId }).from(operacion).where(eq(operacion.id, operacionId));
-  if (!op) return;
-  const uso = await getUsoDeOperacion(operacionId);
-  if (uso.registros > 0) throw new Error("No se puede borrar: ese paso ya tiene trabajo registrado en taller, compras o tercerizados.");
-  if (uso.asignaciones > 0) throw new Error("No se puede borrar: ese paso está planificado. Sacá primero la asignación en Planificación.");
-  if (uso.controles > 0) throw new Error("No se puede borrar: ese paso tiene controles de calidad registrados.");
-  await db.transaction(async (tx) => {
-    await tx.delete(operacion).where(eq(operacion.id, operacionId));
-    // Renumera para que no queden huecos ("Operación 5" en una ruta de 4 pasos).
-    const restantes = await tx.select({ id: operacion.id }).from(operacion).where(eq(operacion.piezaId, op.piezaId)).orderBy(asc(operacion.secuencia));
-    for (const [i, r] of restantes.entries()) {
-      await tx.update(operacion).set({ secuencia: i + 1 }).where(eq(operacion.id, r.id));
-    }
-  });
-}
-
-/** Sube o baja una operación un lugar en la hoja de ruta, intercambiando su
- * `secuencia` con la del vecino — igual de simple que las flechas que ya se
- * habían reemplazado por arrastre en Centros de trabajo, pero acá una hoja
- * de ruta rara vez pasa de 10 pasos, así que no hace falta drag&drop. */
-export async function moverOperacion(operacionId: string, direccion: "arriba" | "abajo"): Promise<void> {
-  const [op] = await db.select().from(operacion).where(eq(operacion.id, operacionId));
-  if (!op) return;
-
-  const ruta = await db
-    .select()
-    .from(operacion)
-    .where(eq(operacion.piezaId, op.piezaId))
-    .orderBy(asc(operacion.secuencia));
-  const idx = ruta.findIndex((o) => o.id === operacionId);
-  const vecinoIdx = direccion === "arriba" ? idx - 1 : idx + 1;
-  if (vecinoIdx < 0 || vecinoIdx >= ruta.length) return;
-
-  const vecino = ruta[vecinoIdx];
-  await db.transaction(async (tx) => {
-    await tx.update(operacion).set({ secuencia: vecino.secuencia }).where(eq(operacion.id, op.id));
-    await tx.update(operacion).set({ secuencia: op.secuencia }).where(eq(operacion.id, vecino.id));
-  });
 }
 
 export type NotaPiezaConAutor = PiezaNota & { autorNombre: string };
@@ -497,7 +398,7 @@ export async function crearPiezaEnConjunto(input: NuevaPiezaInput, usuarioId: st
   const grupo = input.grupoId ? await getGrupo(input.grupoId) : null;
   if (input.grupoId && grupo?.conjuntoId !== input.conjuntoId) throw new Error("Ese grupo de selección no es de este conjunto.");
   const mismas = await db.select().from(pieza).where(and(isNull(pieza.versionDe), sql`lower(${pieza.codigo}) = lower(${codigo})`));
-  if (mismas.length > 1) throw new Error(`El código ${codigo} tiene variantes (${mismas.map((m) => m.variante).join(", ")}): agregalas desde la ficha de la pieza.`);
+  if (mismas.length > 1) throw new Error(`El código ${codigo} lo comparten dos piezas (${mismas.map((m) => m.material ?? "sin material").join(" y ")}): dale a cada una su propio código desde su ficha.`);
   const [existente] = mismas;
   if (existente && existente.conjuntoId !== input.conjuntoId) throw new Error(`El código ${codigo} ya existe en otro conjunto (${existente.nombre}).`);
   if (existente) {
@@ -589,41 +490,6 @@ export async function registrarCambioPieza(piezaId: string, usuarioId: string, t
 }
 
 
-/**
- * Comentarios 03/12 — si ingeniería cambia el centro de un paso, las tareas de ese paso que estaban asignadas a un
- * operario y todavía no empezaron quedan sin asignar, para que aparezcan en la cola del centro nuevo. Las que
- * Gestión mandó a mano a otro centro, y las ya empezadas, no se tocan. Devuelve cuántas liberó.
- */
-export async function nombreCentro(id: string | null): Promise<string | null> {
-  if (!id) return null;
-  const [c] = await db.select({ nombre: centroTrabajo.nombre }).from(centroTrabajo).where(eq(centroTrabajo.id, id));
-  return c?.nombre ?? id;
-}
-
-/** El centro donde se hace el paso: el propio del paso o, si no tiene, el de su proceso. */
-export async function centroEfectivoDeOperacion(operacionId: string): Promise<string | null> {
-  const [f] = await db
-    .select({ propio: operacion.centroTrabajoId, delProceso: proceso.centroTrabajoId })
-    .from(operacion)
-    .innerJoin(proceso, eq(proceso.id, operacion.procesoId))
-    .where(eq(operacion.id, operacionId));
-  return f ? (f.propio ?? f.delProceso) : null;
-}
-
-export async function liberarTareasPorCambioDeCentro(operacionId: string): Promise<number> {
-  const asignadas = await db
-    .select({ id: colaTarea.id, otPiezaId: colaTarea.otPiezaId })
-    .from(colaTarea)
-    .where(and(eq(colaTarea.operacionId, operacionId), isNull(colaTarea.centroId), sql`${colaTarea.operarioId} is not null`));
-  if (!asignadas.length) return 0;
-  const empezadas = new Set(
-    (await db.select({ otPiezaId: registroOperacion.otPiezaId }).from(registroOperacion).where(and(eq(registroOperacion.operacionId, operacionId), inArray(registroOperacion.otPiezaId, asignadas.map((a) => a.otPiezaId))))).map((r) => r.otPiezaId),
-  );
-  const libres = asignadas.filter((a) => !empezadas.has(a.otPiezaId));
-  if (libres.length) await db.update(colaTarea).set({ operarioId: null, posicion: null, updatedAt: new Date() }).where(inArray(colaTarea.id, libres.map((a) => a.id)));
-  return libres.length;
-}
-
 export type AvisoRutaVista = {
   id: string;
   otMaquinaId: string;
@@ -686,12 +552,6 @@ export async function getCambiosPieza(piezaId: string) {
     .where(eq(piezaCambio.piezaId, piezaId))
     .orderBy(desc(piezaCambio.createdAt))
     .limit(50);
-}
-
-/** Lo que hace falta para describir un paso en el historial ("paso 3 · Torno"). */
-export async function describirOperacion(operacionId: string): Promise<string> {
-  const [o] = await db.select({ secuencia: operacion.secuencia, proceso: proceso.nombre }).from(operacion).innerJoin(proceso, eq(proceso.id, operacion.procesoId)).where(eq(operacion.id, operacionId));
-  return o ? `paso ${o.secuencia} · ${o.proceso}` : "un paso";
 }
 
 /**
@@ -801,9 +661,14 @@ export async function crearMaquinaCopiando(input: { desdeId: string; codigo: str
   return id;
 }
 
-export async function renombrarMaquina(id: string, nombre: string): Promise<void> {
-  if (!nombre.trim()) throw new Error("El nombre no puede quedar vacío.");
-  await db.update(configuracion).set({ nombre: nombre.trim() }).where(eq(configuracion.id, id));
+/** Comentarios 28/12: el nombre y el código se editan juntos. El id (la dirección de la página) no cambia. */
+export async function renombrarMaquina(id: string, codigoNuevo: string, nombreNuevo: string): Promise<void> {
+  const codigo = codigoNuevo.trim().replace(/\s+/g, " ").toUpperCase();
+  const nombre = nombreNuevo.trim();
+  if (!codigo || !nombre) throw new Error("Completá el código y el nombre de la máquina.");
+  const [otra] = await db.select({ nombre: configuracion.nombre, archivada: configuracion.archivada }).from(configuracion).where(and(sql`upper(${configuracion.codigo}) = ${codigo}`, ne(configuracion.id, id)));
+  if (otra) throw new Error(`El código ${codigo} ya es de la máquina ${otra.nombre}${otra.archivada ? " (archivada)" : ""}.`);
+  await db.update(configuracion).set({ codigo, nombre }).where(eq(configuracion.id, id));
 }
 
 // ── Comentarios 04/12: variantes (V1, V2…) ────────────────────────────────────

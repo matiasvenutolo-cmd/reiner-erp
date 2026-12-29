@@ -22,7 +22,10 @@ const PASOS: { id: string; titulo: string; ayuda: string; estado?: EstadoSolicit
 
 export default async function ComprasPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   const { ok, error } = await searchParams;
-  const [solicitudes, necesidadesSinOrden, plan] = await Promise.all([listarSolicitudes(), getNecesidadesProduccion(), getPlan()]);
+  const [todas, necesidadesSinOrden, plan] = await Promise.all([listarSolicitudes(), getNecesidadesProduccion(), getPlan()]);
+  // Los servicios de terceros (28/12) usan el mismo circuito, pero se trabajan desde Tercerizados, con sus remitos.
+  const solicitudes = todas.filter((s) => s.origen !== "servicio");
+  const servicios = todas.filter((s) => s.servicio && s.estado !== "anulada" && !(s.estado === "recibida" && s.elegida && (s.saldo ?? 0) <= 0)).length;
   const hoy = hoyISO();
   // v2 — "pedir antes del…" sale del plan; las vencidas arriba.
   const compraDe = new Map(plan.resultado.compras.map((c) => [c.otPiezaId, c]));
@@ -66,6 +69,15 @@ export default async function ComprasPage({ searchParams }: { searchParams: Prom
           );
         })}
       </ol>
+
+      {servicios > 0 && (
+        <Link href="/tercerizados" className="tarjeta flex items-center justify-between gap-3 px-4 py-2.5 mb-8 text-sm hover:border-accent">
+          <span>
+            <strong>Servicios de terceros:</strong> {servicios} en curso (envío, vuelta, costo y pago).
+          </span>
+          <span className="text-accent whitespace-nowrap">Ver en Tercerizados →</span>
+        </Link>
+      )}
 
       {nada && (
         <Aviso tipo="info">
@@ -217,7 +229,7 @@ function Lista({ solicitudes, hoy, siguiente }: { solicitudes: SolicitudDetalle[
                     <span className="tabular-nums">
                       <CantidadCompra s={s} />
                     </span>
-                    {(s.estado === "anulada" || s.estado === "recibida") && <EstadoCompra estado={s.estado} />}
+                    {(s.estado === "anulada" || s.estado === "recibida") && <EstadoCompra s={s} />}
                   </div>
                 </td>
                 <td className="px-4 py-2.5 text-xs whitespace-nowrap space-y-0.5">

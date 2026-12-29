@@ -125,8 +125,8 @@ export default async function GenerarOrdenPage({
           id: pieza.id,
           codigo: pieza.codigo,
           // Comentarios 03/12: una versión anterior se puede pedir como repuesto; se marca en el nombre.
-          // Comentarios 04/12: las variantes llevan su etiqueta y material (V2 · Plástico).
-          nombre: sql<string>`${pieza.nombre} || coalesce(' · ' || ${pieza.variante} || coalesce(' (' || ${pieza.material} || ')', ''), '') || case when ${piezaConfiguracion.archivadaAt} is null then '' else ' (versión anterior)' end`,
+          // Comentarios 04/12: dos piezas con el mismo código se distinguen por el material.
+          nombre: sql<string>`${pieza.nombre} || case when ${pieza.variante} is not null then coalesce(' · ' || ${pieza.material}, '') else '' end || case when ${piezaConfiguracion.archivadaAt} is null then '' else ' (versión anterior)' end`,
           conjunto: conjunto.nombre,
           conjuntoCodigo: conjunto.codigo,
           conjuntoId: conjunto.id,

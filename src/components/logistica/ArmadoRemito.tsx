@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { buscarPiezasParaRemitoAction, generarRemitoAction } from "@/app/actions/remitos";
+import { cotizarServicioAction } from "@/app/actions/servicios";
 import { HojaRemito } from "./HojaRemito";
 import { Icono } from "@/components/ui/Icono";
 
@@ -32,6 +33,8 @@ export type PiezaParaMandar = {
   mandarAntes?: string | null;
   mandarAntesTexto?: string | null;
   atrasada?: boolean;
+  /** Nº del servicio en el que ya se está cotizando (28/12). */
+  enServicio?: number | null;
 };
 
 /** v2 — por proceso: proveedor habitual (se propone solo como destino) y cuántas piezas más llegan en 3 días. */
@@ -130,6 +133,16 @@ export function ArmadoRemito({ paraMandar = [], usuarioNombre, sugerencias = {},
           : it,
       ),
     );
+  }
+
+  // 28/12: antes de mandar se puede pedir precio. Es la misma ficha de Compras, con las cotizaciones para comparar.
+  const paraCotizar = carrito.filter((it) => it.otPiezaId && !paraMandar.find((p) => p.otPiezaId === it.otPiezaId)?.enServicio);
+  function pedirCotizacion() {
+    setError(null);
+    startTransition(async () => {
+      const r = await cotizarServicioAction(paraCotizar.map((it) => it.otPiezaId!));
+      if (r && !r.ok) setError(r.error);
+    });
   }
 
   function verVistaPrevia() {
@@ -252,6 +265,7 @@ export function ArmadoRemito({ paraMandar = [], usuarioNombre, sugerencias = {},
                               <input type="checkbox" checked={agregada} onChange={(e) => (e.target.checked ? agregarParaMandar(p) : quitar(p.otPiezaId))} />
                               <span className="flex-1 min-w-0 truncate">
                                 {p.piezaNombre.charAt(0).toUpperCase() + p.piezaNombre.slice(1)} <span className="font-mono text-xs text-foreground-muted">{p.otPiezaCodigo}</span>
+                                {p.enServicio && <span className="text-xs text-accent"> · cotizándose, servicio Nº {p.enServicio}</span>}
                               </span>
                               <span className="text-xs text-foreground-muted shrink-0">{p.cantidad} u.</span>
                               {p.mandarAntesTexto && <span className={`text-xs shrink-0 ${p.atrasada ? "text-rojo-fg font-semibold" : "text-foreground-muted"}`}>antes del {p.mandarAntesTexto}</span>}
@@ -389,13 +403,16 @@ export function ArmadoRemito({ paraMandar = [], usuarioNombre, sugerencias = {},
 
       {error && <p className="text-sm text-rojo-fg">{error}</p>}
 
-      <button
-        type="button"
-        onClick={verVistaPrevia}
-        className="bg-accent text-accent-foreground font-medium text-sm px-4 py-2 rounded-md hover:opacity-90"
-      >
-        Vista previa →
-      </button>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={verVistaPrevia} className="btn">
+          Vista previa del remito →
+        </button>
+        {paraCotizar.length > 0 && (
+          <button type="button" onClick={pedirCotizacion} disabled={isPending} className="btn-secundario">
+            Pedir cotización primero
+          </button>
+        )}
+      </div>
     </div>
   );
 }

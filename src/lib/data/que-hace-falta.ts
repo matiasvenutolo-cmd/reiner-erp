@@ -24,7 +24,9 @@ import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
   pieza, conjunto, operacion, proceso, stockPieza, reservaStock, articuloStock, proveedor, ordenBorrador, otConjunto, otPieza,
+  barra,
 } from "@/lib/db/schema";
+import { faltaDeBarra } from "@/lib/barra-texto";
 import type { OrdenBorrador } from "@/lib/db/schema";
 import { normalizarBusqueda } from "@/lib/formato";
 import { reservaVigente } from "./stock";
@@ -145,6 +147,9 @@ export async function calcularQueHaceFalta(
     db.select({ id: proveedor.id, nombre: proveedor.razonSocial, plazo: proveedor.plazoDias }).from(proveedor),
     controlaMateriaPrima(),
   ]);
+  // Comentarios 28/12: las piezas que salen de una barra del stock. Se mira si alcanza sólo antes de confirmar la orden.
+  const tiposBarra = [...new Set(piezas.flatMap((p) => (p.materialDeStock && p.barraTipoId ? [p.barraTipoId] : [])))];
+  const enStock = tiposBarra.length && !cubierto ? await db.select({ tipoId: barra.tipoId, largoMm: barra.largoMm }).from(barra).where(and(inArray(barra.tipoId, tiposBarra), eq(barra.estado, "disponible"))) : [];
   const infoConj = new Map(conjuntos.map((c) => [c.id, c]));
   const prov = new Map(proveedores.map((p) => [p.id, p]));
   const rutaDe = (id: string) => ruta.filter((r) => r.piezaId === id);
@@ -235,6 +240,13 @@ export async function calcularQueHaceFalta(
       claveCompra, comprar: claveCompra ? !noComprar.has(claveCompra) : false,
     });
   }
+
+  if (!cubierto)
+    for (const tipoId of tiposBarra) {
+      const suyas = piezas.filter((p) => p.barraTipoId === tipoId && p.materialDeStock).flatMap((p) => filas.filter((f) => f.piezaId === p.id && f.grupo === "fabrico" && f.resto > 0).map((f) => ({ f, largo: p.materialCantidad ?? 0, nombre: p.material ?? "la barra" })));
+      const texto = suyas.length ? faltaDeBarra(suyas.map((x) => ({ largoMm: x.largo, cantidad: x.f.resto })), enStock.filter((b) => b.tipoId === tipoId).map((b) => b.largoMm)) : null;
+      for (const x of suyas) x.f.marcas = x.f.marcas.map((m) => (m === "Material de uso general" ? `Sale de ${x.nombre}` : m)).concat(texto ? [texto] : []);
+    }
 
   // Materia prima sumada por material: si no alcanza para todas las piezas que la usan, todas pasan a "Falta material".
   const porMaterial = new Map<string, Fila[]>();

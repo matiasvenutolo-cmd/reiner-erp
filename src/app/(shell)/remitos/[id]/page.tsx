@@ -1,6 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getRemito } from "@/lib/data/remitos";
+import { listarSolicitudes } from "@/lib/data/gestion-compras";
+import { getProveedores } from "@/lib/data/logistica";
+import { getUsuarioActual } from "@/lib/session";
+import { rutaPermitida } from "@/lib/nav";
+import { proveedorDe } from "@/lib/envios";
+import { CostoServicio } from "@/components/logistica/CostoServicio";
 import { ImprimirButton } from "@/components/ImprimirButton";
 import { AutoImprimir } from "@/components/AutoImprimir";
 import { HojaRemito } from "@/components/logistica/HojaRemito";
@@ -14,8 +20,9 @@ export default async function RemitoPage({
 }) {
   const { id } = await params;
   const { imprimir } = await searchParams;
-  const remito = await getRemito(id);
+  const [remito, solicitudes, proveedores, yo] = await Promise.all([getRemito(id), listarSolicitudes(), getProveedores(), getUsuarioActual()]);
   if (!remito) notFound();
+  const servicio = solicitudes.find((s) => s.remitoId === id);
 
   return (
     <div className="max-w-2xl mx-auto space-y-4">
@@ -27,6 +34,25 @@ export default async function RemitoPage({
         </Link>
         <ImprimirButton />
       </div>
+
+      {/* Comentarios 28/12: el costo del servicio, cuando se sabe. No sale impreso. */}
+      <section className="tarjeta p-4 space-y-2 print:hidden">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-semibold">Costo del servicio</h2>
+          {servicio && rutaPermitida(yo.rol, "/compras") && (
+            <Link href={`/compras/${servicio.id}`} className="text-sm text-accent hover:underline">
+              Servicio Nº {servicio.numero}: cotización y pago →
+            </Link>
+          )}
+        </div>
+        <CostoServicio
+          key={`${servicio?.cotizacionElegidaId}|${servicio?.elegida?.importe.total}`}
+          remitoId={id}
+          proveedores={proveedores.map((p) => ({ id: p.id, nombre: p.razonSocial }))}
+          actual={servicio?.elegida ? { proveedorId: servicio.elegida.proveedorId, total: servicio.elegida.importe.total, moneda: servicio.elegida.moneda } : null}
+          proveedorSugerido={proveedorDe(proveedores, remito.destino)}
+        />
+      </section>
 
       <HojaRemito
         numero={remito.numero}

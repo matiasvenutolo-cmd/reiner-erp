@@ -10,6 +10,7 @@ import { db } from "@/lib/db/client";
 import { remito, remitoItem, pieza, usuario, movimientoStock, stockPieza } from "@/lib/db/schema";
 import { getStockDisponible } from "./stock";
 import { getMovimientoTercerizado } from "./compras";
+import { vincularRemito } from "./servicios";
 
 export type RemitoResumen = {
   id: string;
@@ -120,10 +121,12 @@ export async function generarRemito(input: GenerarRemitoInput): Promise<string> 
 
   // Una pieza en fabricación no sale en más cantidad de la que hay en planta en
   // su paso tercerizado — así la vuelta se puede controlar contra lo enviado.
+  const pasoDe = new Map<string, string>();
   for (const item of input.items) {
     if (!item.otPiezaId) continue;
     const mov = await getMovimientoTercerizado(item.otPiezaId);
     if (!mov) throw new Error("Una de las piezas en fabricación ya no está en un paso tercerizado.");
+    pasoDe.set(item.otPiezaId, mov.operacionId);
     const mismaOt = input.items.filter((it) => it.otPiezaId === item.otPiezaId).reduce((s, it) => s + it.cantidad, 0);
     if (mismaOt > mov.enPlanta) {
       throw new Error(`Llegaron ${mov.cantidadPaso} piezas a este paso y hay ${mov.enPlanta} en planta para mandar: no pueden salir ${mismaOt}.`);
@@ -177,6 +180,16 @@ export async function generarRemito(input: GenerarRemitoInput): Promise<string> 
         .values({ piezaId: item.piezaId, cantidadDisponible: nuevoDisponible })
         .onConflictDoUpdate({ target: stockPieza.piezaId, set: { cantidadDisponible: nuevoDisponible, updatedAt: new Date() } });
     }
+
+    // Comentarios 28/12: lo que sale a un proceso de un tercero queda además como un servicio, para cargarle el costo.
+    const deOrdenes = input.items.filter((i) => i.otPiezaId);
+    if (deOrdenes.length)
+      await vincularRemito(
+        tx,
+        nuevo,
+        deOrdenes.map((i) => ({ otPiezaId: i.otPiezaId!, operacionId: pasoDe.get(i.otPiezaId!) ?? null, piezaId: i.piezaId, tratamiento: i.tratamiento || null, cantidad: i.cantidad })),
+        input.usuarioId,
+      );
 
     return nuevo.id;
   });

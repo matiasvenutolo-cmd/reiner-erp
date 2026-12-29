@@ -7,7 +7,6 @@ import { getConjunto, getConfiguracion, getPiezasPorConfiguracionYConjunto, getP
 import { getUsuarioActual } from "@/lib/session";
 import { puedeEditarMaestros } from "@/lib/permisos";
 import { Aviso } from "@/components/ui/Aviso";
-import { codigoConVariante } from "@/lib/variante";
 import {
   crearPiezaEnConjuntoAction,
   actualizarCantidadEnConfiguracionAction,
@@ -113,7 +112,7 @@ export default async function ConjuntoDeMaquinaPage({
       </div>
 
       {editable && sinModelo.length > 0 && (
-        <CompletarModelos key={sinModelo.map((p) => p.id).join()} piezas={sinModelo.map((p) => ({ id: p.id, codigo: codigoConVariante(p.codigo, p.variante), nombre: capitalizar(p.nombre) }))} configuracionId={configuracionId} conjuntoId={conjuntoId} />
+        <CompletarModelos key={sinModelo.map((p) => p.id).join()} piezas={sinModelo.map((p) => ({ id: p.id, codigo: p.codigo, nombre: capitalizar(p.nombre) }))} configuracionId={configuracionId} conjuntoId={conjuntoId} />
       )}
 
       {/* Diciembre 2026: alta de una pieza que le falta al conjunto, sin pasar por el Excel. */}
@@ -198,7 +197,7 @@ export default async function ConjuntoDeMaquinaPage({
                     <label key={p.id} className="flex items-start gap-2 py-0.5">
                       <input type="checkbox" name="opcion" value={p.id} className="mt-1" />
                       <span>
-                        {capitalizar(p.nombre)} <span className="font-mono text-[13px] text-foreground-muted">{codigoConVariante(p.codigo, p.variante)}</span>
+                        {capitalizar(p.nombre)} <span className="font-mono text-[13px] text-foreground-muted">{p.codigo}</span>
                       </span>
                     </label>
                   ))}
@@ -238,7 +237,7 @@ export default async function ConjuntoDeMaquinaPage({
                             <optgroup key={titulo} label={titulo}>
                               {fs.map(({ pieza: p }) => (
                                 <option key={p.id} value={p.id}>
-                                  {capitalizar(p.nombre)} · {codigoConVariante(p.codigo, p.variante)}
+                                  {capitalizar(p.nombre)} · {p.codigo}
                                 </option>
                               ))}
                             </optgroup>
@@ -253,7 +252,7 @@ export default async function ConjuntoDeMaquinaPage({
                           <option value="">Es una opción aparte</option>
                           {opciones.map((o) => (
                             <option key={o[0].id} value={o[0].id}>
-                              Junto con {o.map((p) => codigoConVariante(p.codigo, p.variante)).join(" + ")}
+                              Junto con {o.map((p) => p.codigo).join(" + ")}
                             </option>
                           ))}
                         </select>
@@ -371,7 +370,7 @@ function TablaPiezas({ titulo, filas, editable, configuracionId, conjuntoId, gru
                       </Link>
                       {pieza.opcional && <span className="badge-estado bg-naranja-bg text-naranja-fg ml-2">Opcional</span>}
                       <div className="font-mono text-[13px] text-foreground-muted">
-                        {codigoConVariante(pieza.codigo, pieza.variante)}
+                        {pieza.codigo}
                         {(grupo || pieza.variante) && pieza.material ? <span className="font-sans"> · {pieza.material}</span> : null}
                         {textoModelo(pieza) && <span className="font-sans"> · Modelo {textoModelo(pieza)}</span>}
                       </div>

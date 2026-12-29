@@ -25,6 +25,7 @@ import {
   pgEnum,
   jsonb,
   unique,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import type { Eleccion } from "@/lib/asistente";
 
@@ -319,6 +320,8 @@ export const pieza = pgTable("pieza", {
   materialCantidad: numeric("material_cantidad", { precision: 10, scale: 3, mode: "number" }),
   materialUnidad: text("material_unidad"),
   materialDeStock: boolean("material_de_stock").notNull().default(false),
+  /** Comentarios 28/12: si sale de stock, de qué barra (material y diámetro). El largo por pieza es `materialCantidad`, en mm. */
+  barraTipoId: text("barra_tipo_id").references((): AnyPgColumn => barraTipo.id, { onDelete: "set null" }),
   proveedorHabitualId: text("proveedor_habitual_id"),
   plazoCompraDias: integer("plazo_compra_dias"),
   tamanoLote: integer("tamano_lote"), // v2 usabilidad — lote por defecto para partir tareas grandes
@@ -705,7 +708,7 @@ export const pedidoCompra = pgTable("pedido_compra", {
  * son conceptos distintos y se guardan por separado: necesidad del material,
  * compra prevista, confirmación al proveedor, recepción y pago.
  */
-export const origenSolicitudEnum = pgEnum("origen_solicitud_compra", ["orden_trabajo", "general"]);
+export const origenSolicitudEnum = pgEnum("origen_solicitud_compra", ["orden_trabajo", "general", "servicio"]);
 export const monedaEnum = pgEnum("moneda", ["ARS", "USD", "EUR"]);
 
 export const solicitudCompra = pgTable("solicitud_compra", {
@@ -726,12 +729,31 @@ export const solicitudCompra = pgTable("solicitud_compra", {
   /** Compra confirmada al proveedor. En una necesidad de OT crea el pedido de Stock → Compras. */
   confirmadaAt: timestamp("confirmada_at"),
   pedidoCompraId: text("pedido_compra_id").references(() => pedidoCompra.id),
+  /** Servicio de un tercero (28/12): el remito con el que salió. Confirmar un servicio es mandarlo. */
+  remitoId: text("remito_id").references((): AnyPgColumn => remito.id),
   anuladaAt: timestamp("anulada_at"),
   creadoPorId: text("creado_por_id")
     .notNull()
     .references(() => usuario.id),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+/**
+ * Comentarios 28/12 — los servicios de terceros se gestionan como una compra (origen "servicio"): se cotizan si hace
+ * falta, salen con su remito, vuelven con su control y se les carga el costo y el pago. Acá, qué piezas lleva cada uno.
+ * Si la orden se elimina, el servicio queda en Compras con su costo, sin la pieza.
+ */
+export const servicioItem = pgTable("servicio_item", {
+  id: id(),
+  solicitudId: text("solicitud_id")
+    .notNull()
+    .references(() => solicitudCompra.id, { onDelete: "cascade" }),
+  otPiezaId: text("ot_pieza_id").references(() => otPieza.id, { onDelete: "set null" }),
+  operacionId: text("operacion_id"),
+  descripcion: text("descripcion").notNull(),
+  cantidad: integer("cantidad").notNull(),
+});
+export type ServicioItem = typeof servicioItem.$inferSelect;
 
 export const cotizacionCompra = pgTable("cotizacion_compra", {
   id: id(),

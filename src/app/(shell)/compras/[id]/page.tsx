@@ -19,6 +19,8 @@ import { Etiqueta } from "@/components/ui/Etiqueta";
 import { Aviso } from "@/components/ui/Aviso";
 import { ConfirmarBoton } from "@/components/ui/ConfirmarBoton";
 import { EstadoCompra, OrigenCompra, ImporteDoble, CantidadCompra } from "@/components/compras/Partes";
+import { CostoServicio } from "@/components/logistica/CostoServicio";
+import { proveedorDe } from "@/lib/envios";
 import { formatearFecha, formatearImporte, formatearNumero, plural } from "@/lib/formato";
 import { fechaISO, hoyISO, sumarDias } from "@/lib/fecha";
 import { getPlan } from "@/lib/planning/datos";
@@ -27,6 +29,13 @@ export const dynamic = "force-dynamic";
 
 /** Qué hay que hacer ahora con esta compra — el paso siguiente, en palabras. */
 function siguientePaso(s: SolicitudDetalle): string | null {
+  if (s.origen === "servicio") {
+    if (s.estado === "cotizando") return "Compará las cotizaciones y elegí con quién se hace. Después las piezas se mandan con su remito, desde Tercerizados.";
+    if (s.estado === "a_confirmar") return "Ya está elegido el proveedor: mandale las piezas con el remito, desde Tercerizados.";
+    if (s.estado === "en_camino") return `Cuando vuelvan las piezas, registralo en Tercerizados.${s.elegida ? "" : " El costo se puede cargar ahora o después."}`;
+    if (s.estado === "recibida" && !s.elegida) return "Las piezas ya volvieron: falta cargar el costo del servicio.";
+    if (s.estado === "recibida") return (s.saldo ?? 0) > 0 ? "Falta registrar el pago: recién ahí el gasto queda efectuado." : null;
+  }
   switch (s.estado) {
     case "sin_cotizar":
       return "Cargá las cotizaciones que vayas pidiendo a los proveedores (abajo, \"Agregar cotización\").";
@@ -63,16 +72,17 @@ export default async function CompraPage({
   const abierta = s.estado !== "anulada";
   const editableQue = abierta && !s.confirmadaAt;
   const paso = siguientePaso(s);
+  const queEs = s.servicio ? "Servicio" : "Compra";
   const minPesos = Math.min(...s.cotizaciones.map((c) => c.importe.enPesos ?? Infinity));
 
   return (
     <div className="space-y-6">
       <PageHeader
-        migas={[{ href: "/compras", label: "Compras" }, { label: `Compra Nº ${s.numero}` }]}
+        migas={[s.servicio ? { href: "/tercerizados", label: "Tercerizados" } : { href: "/compras", label: "Compras" }, { label: `${queEs} Nº ${s.numero}` }]}
         titulo={
           <span className="flex flex-wrap items-center gap-2">
-            Compra Nº {s.numero}
-            <EstadoCompra estado={s.estado} />
+            {queEs} Nº {s.numero}
+            <EstadoCompra s={s} />
             <OrigenCompra s={s} />
           </span>
         }
@@ -92,7 +102,23 @@ export default async function CompraPage({
       <div className="grid lg:grid-cols-2 gap-4 [&>*]:min-w-0">
         {/* Qué se compra */}
         <section className="tarjeta p-4 space-y-3">
-          <h2 className="font-semibold">Qué se compra</h2>
+          <h2 className="font-semibold">{s.servicio ? "Qué piezas lleva" : "Qué se compra"}</h2>
+          {s.servicio && (
+            <ul className="text-sm divide-y divide-border">
+              {s.servicio.items.map((i) => (
+                <li key={i.id} className="flex items-start justify-between gap-3 py-1.5">
+                  <span className="min-w-0">
+                    {i.descripcion}
+                    {i.otPiezaCodigo && <span className="block font-mono text-xs text-foreground-muted">{i.otPiezaCodigo}</span>}
+                  </span>
+                  <span className="text-right whitespace-nowrap tabular-nums">
+                    × {i.cantidad}
+                    {s.servicio!.remito && i.otPiezaId && <span className="block text-xs text-foreground-muted">volvieron {i.volvieron}{i.noOk > 0 && ` (${i.noOk} NO OK)`}</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
           {s.ot && (
             <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1 text-sm bg-surface-muted rounded-lg p-3">
               <dt className="text-foreground-muted">Orden de trabajo</dt>
@@ -121,7 +147,7 @@ export default async function CompraPage({
               </>
             )}
           </dl>
-          {editableQue && (
+          {editableQue && !s.servicio && (
             <details className="border-t border-border pt-2">
               <summary className="cursor-pointer text-sm text-accent">Editar descripción, cantidad u observaciones</summary>
               <div className="mt-3">
@@ -159,7 +185,7 @@ export default async function CompraPage({
           <h2 className="font-semibold">Fechas</h2>
           <form action={actualizarSolicitudAction} className="space-y-3" key={`${s.fechaNecesidad}|${s.fechaCompraPrevista}|${s.fechaPagoPrevista}`}>
             <input type="hidden" name="id" value={s.id} />
-            <Fecha nombre="fechaNecesidad" titulo="Se necesita el material" valor={s.fechaNecesidad} habilitado={abierta}>
+            <Fecha nombre="fechaNecesidad" titulo={s.servicio ? "Se necesita que vuelva" : "Se necesita el material"} valor={s.fechaNecesidad} habilitado={abierta}>
               {compraPlan ? (
                 <span className={compraPlan.pedirAntes < hoy ? "text-rojo-fg font-semibold" : ""}>
                   Según el plan de {compraPlan.proyectoCodigo}: tiene que llegar el {formatearFecha(compraPlan.llegadaNecesaria)} · pedir antes del {formatearFecha(compraPlan.pedirAntes)}.
@@ -169,8 +195,8 @@ export default async function CompraPage({
                   ? `Referencia: Producción planificó la primera operación de esta pieza para el ${formatearFecha(s.primeraPlanificada)}.`
                   : "La indica Producción; esta pieza todavía no tiene operaciones planificadas.")}
             </Fecha>
-            <Fecha nombre="fechaCompraPrevista" titulo="Compra prevista" valor={s.fechaCompraPrevista} habilitado={abierta && !s.confirmadaAt}>
-              Cuándo se piensa hacer el pedido.
+            <Fecha nombre="fechaCompraPrevista" titulo={s.servicio ? "Envío previsto" : "Compra prevista"} valor={s.fechaCompraPrevista} habilitado={abierta && !s.confirmadaAt}>
+              {s.servicio ? "Cuándo se piensan mandar las piezas." : "Cuándo se piensa hacer el pedido."}
             </Fecha>
             <Fecha nombre="fechaPagoPrevista" titulo="Pago previsto" valor={s.fechaPagoPrevista} habilitado={abierta && (s.saldo ?? 1) > 0}>
               Ordena la compra en Gastos futuros.
@@ -182,14 +208,14 @@ export default async function CompraPage({
             )}
           </form>
           <dl className="grid grid-cols-2 gap-2 text-sm border-t border-border pt-3">
-            <Dato titulo="Confirmada al proveedor" valor={s.confirmadaAt ? formatearFecha(fechaISO(s.confirmadaAt)) : "—"} />
+            <Dato titulo={s.servicio ? "Salió con remito" : "Confirmada al proveedor"} valor={s.confirmadaAt ? formatearFecha(fechaISO(s.confirmadaAt)) : "—"} />
             <Dato
-              titulo="Entrega prevista"
+              titulo={s.servicio ? "Vuelta prevista" : "Entrega prevista"}
               valor={formatearFecha(s.entregaPrevista)}
-              nota={s.entregaPrevista ? "confirmación + plazo cotizado" : s.confirmadaAt ? "la cotización no tiene plazo" : undefined}
+              nota={s.entregaPrevista ? (s.servicio ? "envío + plazo cotizado" : "confirmación + plazo cotizado") : s.confirmadaAt && !s.servicio ? "la cotización no tiene plazo" : undefined}
               alerta={!!(s.entregaPrevista && !s.fechaRecepcion && s.entregaPrevista < hoy)}
             />
-            <Dato titulo="Recibida OK" valor={formatearFecha(s.fechaRecepcion)} />
+            <Dato titulo={s.servicio ? "Volvió todo" : "Recibida OK"} valor={formatearFecha(s.fechaRecepcion)} />
             <Dato titulo="Pagada" valor={s.elegida && (s.saldo ?? 1) <= 0 ? formatearFecha(s.pagos.at(-1)?.fecha) : s.pagado > 0 ? "en parte" : "—"} />
           </dl>
         </section>
@@ -393,8 +419,25 @@ export default async function CompraPage({
       <div className="grid lg:grid-cols-3 gap-4 [&>*]:min-w-0">
         {/* Confirmar */}
         <section className="tarjeta p-4 space-y-2">
-          <h2 className="font-semibold">1 · Confirmar compra</h2>
-          {s.confirmadaAt ? (
+          <h2 className="font-semibold">1 · {s.servicio ? "Envío" : "Confirmar compra"}</h2>
+          {s.servicio ? (
+            s.servicio.remito ? (
+              <p className="text-sm">
+                Salió el {formatearFecha(fechaISO(s.servicio.remito.fecha))} a <strong>{s.servicio.remito.destino}</strong> con el{" "}
+                <Link href={`/remitos/${s.servicio.remito.id}`} className="text-accent hover:underline">
+                  remito Nº {s.servicio.remito.numero}
+                </Link>
+                .
+              </p>
+            ) : (
+              <>
+                <p className="text-sm text-foreground-muted">Las piezas todavía no salieron. Al hacer el remito, este servicio queda confirmado solo.</p>
+                <Link href="/tercerizados#mandar" className="btn-secundario btn-sm">
+                  Armar el remito →
+                </Link>
+              </>
+            )
+          ) : s.confirmadaAt ? (
             <p className="text-sm">
               Confirmada el {formatearFecha(fechaISO(s.confirmadaAt))} a <strong>{s.elegida?.proveedorNombre}</strong>.
               {s.origen === "orden_trabajo" && <span className="block text-xs text-foreground-muted mt-1">Producción la ve como pedida en Stock → Compras.</span>}
@@ -420,7 +463,7 @@ export default async function CompraPage({
 
         {/* Entregas */}
         <section className="tarjeta p-4 space-y-2">
-          <h2 className="font-semibold">2 · Entrega</h2>
+          <h2 className="font-semibold">2 · {s.servicio ? "Vuelta" : "Entrega"}</h2>
           {s.entregas.length > 0 && (
             <ul className="text-sm space-y-1">
               {s.entregas.map((e, i) => (
@@ -432,7 +475,22 @@ export default async function CompraPage({
               ))}
             </ul>
           )}
-          {!s.confirmadaAt ? (
+          {s.servicio ? (
+            !s.servicio.remito ? (
+              <p className="text-sm text-foreground-muted">Se registra cuando las piezas hayan salido.</p>
+            ) : s.fechaRecepcion ? (
+              <p className="text-sm">Volvió todo el {formatearFecha(s.fechaRecepcion)}.</p>
+            ) : (
+              <>
+                <p className="text-sm">
+                  Volvieron {s.servicio.volvieron} de {s.servicio.enviadas}.
+                </p>
+                <Link href="/tercerizados#esperando" className="btn-secundario btn-sm">
+                  Registrar la vuelta →
+                </Link>
+              </>
+            )
+          ) : !s.confirmadaAt ? (
             <p className="text-sm text-foreground-muted">Se registra cuando la compra esté confirmada.</p>
           ) : s.fechaRecepcion ? (
             <p className="text-sm">Recibida OK el {formatearFecha(s.fechaRecepcion)}.</p>
@@ -469,9 +527,18 @@ export default async function CompraPage({
 
         {/* Pagos */}
         <section className="tarjeta p-4 space-y-2">
-          <h2 className="font-semibold">3 · Pago</h2>
+          <h2 className="font-semibold">3 · {s.servicio ? "Costo y pago" : "Pago"}</h2>
+          {s.servicio?.remito && abierta && (
+            <CostoServicio
+              key={`${s.cotizacionElegidaId}|${s.elegida?.importe.total}`}
+              remitoId={s.servicio.remito.id}
+              proveedores={proveedores.map((p) => ({ id: p.id, nombre: p.razonSocial }))}
+              actual={s.elegida && { proveedorId: s.elegida.proveedorId, total: s.elegida.importe.total, moneda: s.elegida.moneda }}
+              proveedorSugerido={proveedorDe(proveedores, s.servicio.remito.destino)}
+            />
+          )}
           {!s.elegida ? (
-            <p className="text-sm text-foreground-muted">Se registra cuando haya una cotización elegida.</p>
+            <p className="text-sm text-foreground-muted">{s.servicio?.remito ? "El pago se registra cuando esté cargado el costo." : "Se registra cuando haya una cotización elegida."}</p>
           ) : (
             <>
               <dl className="grid grid-cols-3 gap-1 text-sm [&>*]:min-w-0">
@@ -526,8 +593,8 @@ export default async function CompraPage({
       {(editableQue || (compraSinOrden(s) && !s.fechaRecepcion && !s.anuladaAt)) && (
         <form action={anularSolicitudAction} className="text-right">
           <input type="hidden" name="id" value={s.id} />
-          <ConfirmarBoton mensaje={`¿Anular la compra Nº ${s.numero}? Deja de aparecer en la bandeja y en los gastos.`} className="btn-peligro btn-sm">
-            Anular compra
+          <ConfirmarBoton mensaje={`¿Anular ${s.servicio ? "el servicio" : "la compra"} Nº ${s.numero}? Deja de aparecer en la bandeja y en los gastos.`} className="btn-peligro btn-sm">
+            Anular {s.servicio ? "servicio" : "compra"}
           </ConfirmarBoton>
         </form>
       )}

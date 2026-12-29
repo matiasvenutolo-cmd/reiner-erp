@@ -6,7 +6,6 @@ import { guardarOpcionesAction } from "@/app/actions/borrador";
 import { INSTRUMENTACION_PEDIDA, resolverAsistente, TAMANO_PEDIDO, type Eleccion } from "@/lib/asistente";
 import type { PiezaAsistente } from "@/lib/data/asistente";
 import { capitalizar, plural } from "@/lib/formato";
-import { codigoConVariante } from "@/lib/variante";
 
 /** Una respuesta para tocar: el recuadro entero elige. */
 function Respuesta({ name, value, elegida, onElegir, children }: { name: string; value: string; elegida: boolean; onElegir: () => void; children: React.ReactNode }) {
@@ -38,7 +37,7 @@ function SiNo({ name, valor, onElegir, children }: { name: string; valor: boolea
 
 const Pieza = ({ p }: { p: PiezaAsistente }) => (
   <>
-    {capitalizar(p.nombre)} <span className="font-mono text-[13px] font-normal text-foreground-muted">{codigoConVariante(p.codigo, p.variante)}</span>
+    {capitalizar(p.nombre)} <span className="font-mono text-[13px] font-normal text-foreground-muted">{p.codigo}</span>
     {p.material ? <span className="text-xs font-normal text-foreground-muted"> · {p.material}</span> : null}
   </>
 );

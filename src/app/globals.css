@@ -186,6 +186,7 @@ body {
     background: var(--surface);
     color: var(--foreground);
   }
+  .input:disabled { background: var(--surface-muted); cursor: default; }
   .input:focus {
     outline: 2px solid var(--accent);
     outline-offset: -1px;

@@ -227,7 +227,7 @@ async function CuerpoOrden({ id, sp, fila, eventos, puedeCerrar }: { id: string;
       .innerJoin(conjunto, eq(conjunto.id, otConjunto.conjuntoId))
       .innerJoin(pieza, eq(pieza.id, otPieza.piezaId))
       .where(eq(otConjunto.otMaquinaId, id));
-    // Comentarios 04/12: un código con varias variantes (V1, V2…) en el mismo conjunto: hay que elegir cuál lleva.
+    // Comentarios 04/12: un código cargado en varios materiales en el mismo conjunto: hay que elegir cuál lleva.
     const gruposVariante = [...Map.groupBy(piezas.filter((x) => x.variante && x.necesaria > 0), (x) => `${x.otConjuntoId}__${x.codigo}`)].filter(([, xs]) => xs.length > 1);
     const enGrupo = new Set(gruposVariante.flatMap(([, xs]) => xs.map((x) => x.id)));
     const aFabricar = piezas.filter((x) => x.cant > 0 && !enGrupo.has(x.id));
@@ -314,8 +314,8 @@ async function CuerpoOrden({ id, sp, fila, eventos, puedeCerrar }: { id: string;
             {gruposVariante.length > 0 && (
               <div className="border border-accent rounded-lg p-3 space-y-3">
                 <div>
-                  <div className="text-sm font-semibold">¿Qué variante lleva esta orden?</div>
-                  <p className="text-xs text-foreground-muted">Estas piezas tienen más de una variante (mismo código y plano, otro material). Elegí una por pieza.</p>
+                  <div className="text-sm font-semibold">¿En qué material va cada pieza?</div>
+                  <p className="text-xs text-foreground-muted">Estas piezas están cargadas en más de un material. Elegí uno por pieza.</p>
                 </div>
                 {gruposVariante.map(([clave, xs]) => (
                   <fieldset key={clave} className="text-sm">
@@ -330,8 +330,7 @@ async function CuerpoOrden({ id, sp, fila, eventos, puedeCerrar }: { id: string;
                           <label key={x.id} className="flex items-center gap-2">
                             <input type="radio" name={`variante__${clave}`} value={x.id} required className="accent-accent" />
                             <span>
-                              <b>{x.variante}</b>
-                              {x.material ? ` · ${x.material}` : ""}
+                              {x.material || "Sin material"}
                             </span>
                           </label>
                         ))}
