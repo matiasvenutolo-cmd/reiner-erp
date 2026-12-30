@@ -124,6 +124,8 @@ export const usuario = pgTable("usuario", {
   email: text("email").unique(),
   pinHash: text("pin_hash"),
   passwordHash: text("password_hash"),
+  /** 29/12: la contraseña del alta es provisoria; al entrar por primera vez la persona pone la suya. */
+  debeCambiarClave: boolean("debe_cambiar_clave").notNull().default(false),
   rol: rolUsuarioEnum("rol").notNull(),
   activo: boolean("activo").notNull().default(true),
   createdAt: timestamp("created_at").notNull().defaultNow(),

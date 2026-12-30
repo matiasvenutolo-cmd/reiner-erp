@@ -39,12 +39,19 @@ export async function destruirSesion() {
 
 /** Sesión + usuario real, cacheado por render. Redirige a /login si no hay
  * sesión válida o el usuario fue desactivado. */
-export const getUsuarioActual = cache(async (): Promise<Usuario> => {
+export const getUsuarioDeSesion = cache(async (): Promise<Usuario> => {
   const jar = await cookies();
   const token = jar.get(COOKIE)?.value;
   const payload = await verificarSesion(token);
   const usuario = payload ? await getUsuario(payload.usuarioId) : undefined;
   if (!usuario || !usuario.activo) redirect("/login");
+  return usuario;
+});
+
+/** Igual, pero con la contraseña provisoria del alta no se usa el sistema: primero hay que cambiarla (29/12). */
+export const getUsuarioActual = cache(async (): Promise<Usuario> => {
+  const usuario = await getUsuarioDeSesion();
+  if (usuario.debeCambiarClave && usuario.rol !== "operario") redirect("/cambiar-clave");
   return usuario;
 });
 

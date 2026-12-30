@@ -1,5 +1,6 @@
+import { Aviso } from "@/components/ui/Aviso";
+import { NuevoUsuario } from "@/components/NuevoUsuario";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { ROL_LABEL } from "@/lib/nav";
 import { redirect } from "next/navigation";
 import { getUsuarioActual } from "@/lib/session";
 import { getUsuarios } from "@/lib/data/usuarios";
@@ -7,13 +8,13 @@ import { getCentrosTrabajo, getCentrosDeUsuariosBatch } from "@/lib/data/producc
 import { RolSelect } from "@/components/RolSelect";
 import { CentroTrabajoSelect } from "@/components/CentroTrabajoSelect";
 import {
-  crearUsuarioAction,
   actualizarRolAction,
   alternarActivoAction,
   restablecerCredencialAction,
 } from "@/app/actions/usuarios";
 
-export default async function UsuariosPage() {
+export default async function UsuariosPage({ searchParams }: { searchParams: Promise<{ error?: string; aviso?: string }> }) {
+  const { error, aviso } = await searchParams;
   const actual = await getUsuarioActual();
   if (actual.rol === "operario") redirect("/taller");
 
@@ -21,13 +22,16 @@ export default async function UsuariosPage() {
   const centrosPorUsuario = await getCentrosDeUsuariosBatch(usuarios.map((u) => u.id));
 
   return (
-    <div className="space-y-6 max-w-3xl">
+    <div className="space-y-6 max-w-5xl">
       <PageHeader
         titulo="Usuarios"
         descripcion="Quién entra al sistema y con qué perfil. Los operarios entran con su nombre y un PIN; el resto, con email y contraseña."
       />
 
-      <div className="tarjeta overflow-hidden">
+      {error && <Aviso tipo="error">{error}</Aviso>}
+      {aviso && <Aviso tipo="atencion">{aviso}</Aviso>}
+
+      <div className="tarjeta overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-surface-muted text-foreground-muted text-xs">
             <tr>
@@ -81,7 +85,7 @@ export default async function UsuariosPage() {
                       type="text"
                       placeholder={u.rol === "operario" ? "Nuevo PIN" : "Nueva contraseña"}
                       required
-                      className="input text-xs py-1"
+                      className="input text-xs py-1 min-w-32"
                     />
                     <button type="submit" className="text-xs text-accent hover:underline whitespace-nowrap">
                       Guardar
@@ -96,32 +100,7 @@ export default async function UsuariosPage() {
 
       <div className="tarjeta p-5 space-y-4">
         <h2 className="text-sm font-semibold">Nuevo usuario</h2>
-        <form action={crearUsuarioAction} className="grid grid-cols-2 gap-3">
-          <input name="nombre" required placeholder="Nombre" className="input col-span-2" />
-          <select name="rol" required defaultValue="" className="input">
-            <option value="" disabled>
-              Rol…
-            </option>
-            {Object.entries(ROL_LABEL).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-          <input name="secreto" required placeholder="Contraseña o PIN" className="input" />
-          <input
-            name="email"
-            type="email"
-            placeholder="Email (no aplica a operario)"
-            className="input col-span-2"
-          />
-          <button
-            type="submit"
-            className="col-span-2 bg-accent text-accent-foreground font-medium text-sm py-2.5 rounded-md hover:opacity-90"
-          >
-            Crear usuario
-          </button>
-        </form>
+        <NuevoUsuario />
       </div>
     </div>
   );

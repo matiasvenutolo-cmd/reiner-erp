@@ -1,8 +1,12 @@
 "use server";
 
+import { redirect } from "next/navigation";
 import { revalidatePath } from "@/lib/revalidar";
+import { ROL_LABEL } from "@/lib/nav";
 import { getUsuarioDePlanta } from "@/lib/session";
 import {
+  getUsuario,
+  getUsuarioPorEmail,
   crearUsuario,
   actualizarRolUsuario,
   actualizarActivoUsuario,
@@ -22,7 +26,8 @@ async function exigirGestorDeAccesos() {
   return usuario;
 }
 
-export async function crearUsuarioAction(formData: FormData) {
+/** Alta (29/12): lo que falta se devuelve como texto para mostrarlo en el formulario, sin perder lo escrito. */
+export async function crearUsuarioAction(formData: FormData): Promise<{ error?: string; ok?: string }> {
   await exigirGestorDeAccesos();
 
   const nombre = String(formData.get("nombre") ?? "").trim();
@@ -30,24 +35,33 @@ export async function crearUsuarioAction(formData: FormData) {
   const email = String(formData.get("email") ?? "").trim();
   const secreto = String(formData.get("secreto") ?? "").trim();
 
-  if (!nombre || !ROLES_VALIDOS.includes(rol) || !secreto) {
-    throw new Error("Faltan datos obligatorios: nombre, rol y contraseña/PIN.");
-  }
-  if (rol !== "operario" && !email) {
-    throw new Error("Salvo los operarios, todos necesitan email para entrar.");
-  }
+  if (!nombre) return { error: "Falta el nombre." };
+  if (!ROLES_VALIDOS.includes(rol)) return { error: "Elegí el rol." };
+  if (rol !== "operario" && !email) return { error: `Falta el email: con el rol ${ROL_LABEL[rol]} se entra con email y contraseña.` };
+  if (!secreto) return { error: rol === "operario" ? "Falta el PIN." : "Falta la contraseña." };
+  const repetido = rol === "operario" ? undefined : await getUsuarioPorEmail(email);
+  if (repetido) return { error: `El email ${repetido.email} ya lo usa ${repetido.nombre}${repetido.activo ? "" : " (inactivo)"}. Poné otro.` };
 
   await crearUsuario({ nombre, rol, email: rol === "operario" ? undefined : email, secreto });
   revalidatePath("/usuarios");
+  return { ok: `Usuario ${nombre} creado con el rol ${ROL_LABEL[rol]}.` };
 }
 
 export async function actualizarRolAction(formData: FormData) {
   await exigirGestorDeAccesos();
   const id = String(formData.get("usuarioId") ?? "");
   const rol = String(formData.get("rol") ?? "") as Usuario["rol"];
-  if (!id || !ROLES_VALIDOS.includes(rol)) throw new Error("Datos inválidos.");
+  const u = id ? await getUsuario(id) : undefined;
+  if (!u || !ROLES_VALIDOS.includes(rol)) throw new Error("Datos inválidos.");
+  // Un operario no tiene email: con otro rol se quedaría sin poder entrar.
+  if (rol !== "operario" && !u.email) {
+    const m = `${u.nombre} entra con PIN y no tiene email, así que con el rol ${ROL_LABEL[rol]} no podría entrar. Creale un usuario nuevo abajo, con email y contraseña.`;
+    redirect(`/usuarios?error=${encodeURIComponent(m)}`);
+  }
   await actualizarRolUsuario(id, rol);
   revalidatePath("/usuarios");
+  const sinClave = rol === "operario" ? !u.pinHash : !u.passwordHash;
+  if (sinClave) redirect(`/usuarios?aviso=${encodeURIComponent(`Rol cambiado. Para que ${u.nombre} pueda entrar, cargale ${rol === "operario" ? "un PIN" : "una contraseña"} en la última columna.`)}`);
 }
 
 export async function alternarActivoAction(formData: FormData) {

@@ -171,6 +171,7 @@ export function itemDelMenu(pathname: string): string | null {
  * NAV_ITEMS por prefijo, así una sola lista gobierna menú y autorización. */
 export function rutaPermitida(rol: Usuario["rol"], pathname: string): boolean {
   if (pathname === "/" || pathname === "/login") return true;
+  if (pathname === "/cambiar-clave") return rol !== "operario";
 
   // Release 3: Remitos se fusionó con Tercerizados (antes "Logística") en el
   // menú (docs/06-backlog-release-3.md §12), pero /remitos sigue existiendo

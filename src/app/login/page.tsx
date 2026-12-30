@@ -30,7 +30,7 @@ export default async function LoginPage({
         )}
 
         <div className="tarjeta p-5 space-y-4">
-          <h2 className="text-sm font-semibold">Oficina — ingeniería, dirección, taller y compras</h2>
+          <h2 className="text-sm font-semibold">Oficina y servicio técnico — con email y contraseña</h2>
           <form action={iniciarSesionStaffAction} className="space-y-3">
             <input
               name="email"

@@ -64,6 +64,7 @@ export async function crearUsuario(input: NuevoUsuarioInput): Promise<Usuario> {
       rol: input.rol,
       passwordHash: input.rol === "operario" ? null : hash,
       pinHash: input.rol === "operario" ? hash : null,
+      debeCambiarClave: input.rol !== "operario",
     })
     .returning();
   return nuevo;
@@ -75,6 +76,11 @@ export async function actualizarRolUsuario(id: string, rol: Usuario["rol"]): Pro
 
 export async function actualizarActivoUsuario(id: string, activo: boolean): Promise<void> {
   await db.update(usuario).set({ activo, updatedAt: new Date() }).where(eq(usuario.id, id));
+}
+
+/** La persona pone su propia contraseña: deja de ser provisoria. */
+export async function cambiarClavePropia(id: string, clave: string): Promise<void> {
+  await db.update(usuario).set({ passwordHash: await hashSecret(clave), debeCambiarClave: false, updatedAt: new Date() }).where(eq(usuario.id, id));
 }
 
 /** Restablece contraseña (staff) o PIN (operario) según el rol actual del usuario. */
