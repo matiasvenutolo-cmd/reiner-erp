@@ -42,6 +42,7 @@ import {
   remitoItem,
 } from "@/lib/db/schema";
 import type { SolicitudCompra, CotizacionCompra, PagoCompra } from "@/lib/db/schema";
+import { costosPorItem, type ItemCosto } from "@/lib/costo-servicio";
 import { repartirVueltas } from "@/lib/envios";
 import { getPiezasCompraPendientes, type ItemCompraPendiente } from "./produccion";
 import { OBS_VUELTA_TERCERIZADO, registrarLlegadaPedido } from "./compras";
@@ -120,6 +121,8 @@ export type ItemServicio = {
   operacionId: string | null;
   descripcion: string;
   cantidad: number;
+  /** Lo que costó esta pieza, si se cargó por pieza. */
+  costo: number | null;
   otPiezaCodigo: string | null;
   otMaquinaId: string | null;
   otMaquinaCodigo: string | null;
@@ -128,6 +131,11 @@ export type ItemServicio = {
 };
 /** Servicio de un tercero (28/12): las piezas que lleva y el remito con el que salieron (null = todavía no salió). */
 export type DatosServicio = { items: ItemServicio[]; remito: { id: string; numero: number; destino: string; fecha: Date } | null; enviadas: number; volvieron: number };
+
+/** Las piezas de un servicio, para cargar o mostrar su costo. */
+export const itemsDeCosto = (d: DatosServicio): ItemCosto[] => d.items.map((i) => ({ id: i.id, nombre: i.otPiezaCodigo ? `${i.descripcion} · ${i.otPiezaCodigo}` : i.descripcion, cantidad: i.cantidad, costo: i.costo }));
+/** Ya tiene costo, pero sólo el total del remito: a las órdenes les falta el de cada pieza. */
+export const faltaCostoPorPieza = (s: SolicitudDetalle): boolean => !!s.servicio && !!s.elegida && !costosPorItem(s.servicio.items, s.elegida.importe.total);
 
 export type SolicitudDetalle = SolicitudCompra & {
   servicio: DatosServicio | null;
@@ -311,6 +319,7 @@ async function getDatosServicios(solicitudes: SolicitudCompra[]): Promise<Map<st
             operacionId: i.operacionId,
             descripcion: i.descripcion,
             cantidad: i.cantidad,
+            costo: i.costo,
             ...ot,
             volvieron: vs.reduce((n, v) => n + v.cantidad, 0),
             noOk: vs.reduce((n, v) => n + v.noOk, 0),

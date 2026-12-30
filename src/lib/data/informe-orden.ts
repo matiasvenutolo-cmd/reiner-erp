@@ -6,7 +6,8 @@
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { conjunto, operacion, otConjunto, otPieza, parada, pedidoCompra, pieza, proceso, registroOperacion, servicioItem, solicitudCompra, usuario } from "@/lib/db/schema";
-import { parteDeLaOrden } from "@/lib/envios";
+import { costosPorItem } from "@/lib/costo-servicio";
+import { formatearImporte } from "@/lib/formato";
 import { resumirHistorialPorOperacion, type ResumenOperacion } from "@/lib/tiempos";
 import { listarSolicitudes, type SolicitudDetalle } from "./gestion-compras";
 import { getRemitosDeOrdenSinServicio } from "./servicios";
@@ -99,11 +100,12 @@ export async function getInformeOrden(otMaquinaId: string): Promise<InformeOrden
     };
   });
 
-  const importe = (s: SolicitudDetalle, parte: number) => {
+  /** `costo` en la moneda de la cotización; a pesos, con el tipo de cambio que se guardó con ella. */
+  const importe = (s: SolicitudDetalle, costo: number | null) => {
     const total = s.elegida?.importe;
-    if (!total) return { pesos: null, original: null };
-    const r = (n: number) => Math.round(n * parte * 100) / 100;
-    return { pesos: total.enPesos === null ? null : r(total.enPesos), original: total.moneda === "ARS" ? null : `${total.moneda} ${r(total.total).toLocaleString("es-AR", { minimumFractionDigits: 2 })}` };
+    if (!total || costo === null) return { pesos: null, original: null };
+    const pesos = total.total === costo ? total.enPesos : total.enPesos === null ? null : Math.round((total.enPesos / total.total) * costo * 100) / 100;
+    return { pesos, original: total.moneda === "ARS" ? null : formatearImporte(costo, total.moneda) };
   };
   const activas = solicitudes.filter((s) => s.estado !== "anulada").sort((a, b) => a.numero - b.numero);
   const deEsta = new Set(ids);
@@ -113,25 +115,30 @@ export async function getInformeOrden(otMaquinaId: string): Promise<InformeOrden
   const compras: CostoInforme[] = [
     ...activas
       .filter((s) => s.origen === "orden_trabajo" && s.otPiezaId && deEsta.has(s.otPiezaId))
-      .map((s) => ({ id: s.id, numero: s.numero, descripcion: s.descripcion, proveedor: s.elegida?.proveedorNombre ?? null, ...importe(s, 1), nota: estadoCosto(s, "sin cotización elegida"), href: `/compras/${s.id}` })),
+      .map((s) => ({ id: s.id, numero: s.numero, descripcion: s.descripcion, proveedor: s.elegida?.proveedorNombre ?? null, ...importe(s, s.elegida?.importe.total ?? null), nota: estadoCosto(s, "sin cotización elegida"), href: `/compras/${s.id}` })),
     ...pedidos.map((p) => ({ id: p.id, numero: null, descripcion: `${codigoDe.get(p.otPiezaId)!.nombre} (${codigoDe.get(p.otPiezaId)!.piezaCodigo}) × ${p.cantidad}`, proveedor: null, pesos: null, original: null, nota: "se pidió desde Stock, sin precio", href: null })),
   ];
   const idsServicio = new Set(itemsServicio.map((i) => i.solicitudId));
   const servicios: CostoInforme[] = [
+    // Una línea por pieza de esta orden (29/12). Si del remito se sabe sólo el total, no se reparte: figura como faltante.
     ...activas
       .filter((s) => s.servicio && idsServicio.has(s.id))
-      .map((s) => {
-        const parte = parteDeLaOrden(s.servicio!.items, otMaquinaId);
-        const remito = s.servicio!.remito;
-        return {
-          id: s.id,
-          numero: s.numero,
-          descripcion: `${s.descripcion}${remito ? ` · remito Nº ${remito.numero}` : ""}`,
-          proveedor: s.elegida?.proveedorNombre ?? remito?.destino ?? null,
-          ...importe(s, parte),
-          nota: [estadoCosto(s, "falta cargar el costo"), parte < 1 ? "el envío llevaba piezas de otras órdenes: se reparte por cantidad" : null].filter(Boolean).join(" · ") || null,
-          href: remito ? `/remitos/${remito.id}` : `/compras/${s.id}`,
-        };
+      .flatMap((s) => {
+        const { items, remito } = s.servicio!;
+        const costos = costosPorItem(items, s.elegida?.importe.total ?? null);
+        const total = s.elegida && !costos ? `falta el costo de esta pieza: del remito se sabe sólo el total, ${formatearImporte(s.elegida.importe.total, s.elegida.moneda)}` : null;
+        const proceso = s.descripcion.replace(/ de \d+ piezas?$/, "");
+        return items
+          .filter((i) => i.otPiezaId && deEsta.has(i.otPiezaId))
+          .map((i) => ({
+            id: i.id,
+            numero: s.numero,
+            descripcion: `${proceso} · ${i.descripcion} × ${i.cantidad}${remito ? ` · remito Nº ${remito.numero}` : ""}`,
+            proveedor: s.elegida?.proveedorNombre ?? remito?.destino ?? null,
+            ...importe(s, costos?.get(i.id) ?? null),
+            nota: total ?? estadoCosto(s, "falta cargar el costo"),
+            href: remito ? `/remitos/${remito.id}` : `/compras/${s.id}`,
+          }));
       }),
     ...viejos.map((r) => ({ id: r.id, numero: null, descripcion: `${r.tratamientos.join(" y ") || "Servicio"} · remito Nº ${r.numero}`, proveedor: r.destino, pesos: null, original: null, nota: "falta cargar el costo", href: `/remitos/${r.id}` })),
   ];

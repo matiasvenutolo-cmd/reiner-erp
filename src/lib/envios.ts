@@ -27,12 +27,6 @@ export function repartirVueltas(envios: Envio[], vueltas: Vuelta[]): Map<string,
   return r;
 }
 
-/** La parte del costo de un servicio que le toca a una orden, si en el mismo envío fueron piezas de varias. */
-export function parteDeLaOrden(items: { cantidad: number; otMaquinaId: string | null }[], otMaquinaId: string): number {
-  const total = items.reduce((n, i) => n + i.cantidad, 0);
-  return total ? items.filter((i) => i.otMaquinaId === otMaquinaId).reduce((n, i) => n + i.cantidad, 0) / total : 0;
-}
-
 /** El proveedor cargado que se llama igual que el destino de un remito (el destino es texto libre). */
 export const proveedorDe = (proveedores: { id: string; razonSocial: string }[], destino: string): string | null =>
   proveedores.find((p) => p.razonSocial.trim().toLowerCase() === destino.trim().toLowerCase())?.id ?? null;

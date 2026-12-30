@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { registrarVueltaAction } from "@/app/actions/servicios";
 import { formatearImporte } from "@/lib/formato";
-import { leerImporte, MonedaSelect, type CostoActual, type OpcionProveedor } from "./CostoServicio";
+import { leerCampos, type ItemCosto } from "@/lib/costo-servicio";
+import { camposIniciales, EntradaCosto, type CostoActual, type OpcionProveedor } from "./CostoServicio";
 
 export type PiezaAfuera = {
   otPiezaId: string;
@@ -22,13 +23,12 @@ export type PiezaAfuera = {
 
 /**
  * La vuelta de un remito, toda junta (28/12): cuántas volvieron de cada pieza con su control, y el costo del servicio.
- * El costo es del remito entero y no es obligatorio: si todavía no se sabe, la vuelta se registra igual y se carga después.
+ * El costo es de todo el remito (el total o por pieza) y no es obligatorio: si todavía no se sabe, la vuelta se registra igual y se carga después.
  */
-export function VueltaRemito({ remitoId, piezas, proveedores, proveedorSugerido, costo }: { remitoId: string; piezas: PiezaAfuera[]; proveedores: OpcionProveedor[]; proveedorSugerido: string | null; costo: CostoActual }) {
+export function VueltaRemito({ remitoId, piezas, items, proveedores, proveedorSugerido, costo }: { remitoId: string; piezas: PiezaAfuera[]; /** Todas las del remito, para el costo. */ items: ItemCosto[]; proveedores: OpcionProveedor[]; proveedorSugerido: string | null; costo: CostoActual }) {
   const [filas, setFilas] = useState<Record<string, { cantidad: string; control: "" | "ok" | "no_ok" }>>(() => Object.fromEntries(piezas.map((p) => [p.otPiezaId, { cantidad: String(p.enviadas - p.volvieron), control: "" as const }])));
   const [proveedorId, setProveedorId] = useState(costo?.proveedorId ?? proveedorSugerido ?? "");
-  const [total, setTotal] = useState("");
-  const [moneda, setMoneda] = useState<"ARS" | "USD" | "EUR">("ARS");
+  const [campos, setCampos] = useState(() => camposIniciales(items, null));
   const [observacion, setObservacion] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [guardando, empezar] = useTransition();
@@ -38,9 +38,9 @@ export function VueltaRemito({ remitoId, piezas, proveedores, proveedorSugerido,
     e.preventDefault();
     const vuelven = piezas.filter((p) => filas[p.otPiezaId].control);
     if (!vuelven.length) return setError("Marcá OK o NO OK en las piezas que volvieron. Las que no volvieron dejalas sin marcar.");
-    const n = total.trim() ? leerImporte(total) : null;
-    if (total.trim() && n === null) return setError("El costo va en números (0 si fue sin cargo), o dejalo vacío para cargarlo después.");
-    if (n !== null && !proveedorId) return setError("Para cargar el costo, elegí el proveedor.");
+    const leido = costo ? null : leerCampos(campos, items);
+    if (leido && "error" in leido) return setError(`${leido.error} También podés dejarlo vacío y cargarlo después.`);
+    if (leido && !proveedorId) return setError("Para cargar el costo, elegí el proveedor.");
     setError(null);
     empezar(async () => {
       const r = await registrarVueltaAction({
@@ -48,7 +48,7 @@ export function VueltaRemito({ remitoId, piezas, proveedores, proveedorSugerido,
         piezas: vuelven.map((p) => ({ otPiezaId: p.otPiezaId, operacionId: p.operacionId, cantidad: Number(filas[p.otPiezaId].cantidad), control: filas[p.otPiezaId].control as "ok" | "no_ok" })),
         proveedorId,
         observacion,
-        costo: n === null ? null : { total: n, moneda },
+        costo: leido && { ...leido, moneda: campos.moneda },
       });
       if (!r.ok) setError(r.error);
     });
@@ -107,7 +107,12 @@ export function VueltaRemito({ remitoId, piezas, proveedores, proveedorSugerido,
           );
         })}
       </ul>
-      <div className="flex flex-wrap items-end gap-2 border-t border-border pt-3">
+      {!costo && (
+        <div className="border-t border-border pt-3">
+          <EntradaCosto items={items} valor={campos} onChange={setCampos} vacio="Se puede cargar después" />
+        </div>
+      )}
+      <div className={`flex flex-wrap items-end gap-2 ${costo ? "border-t border-border pt-3" : ""}`}>
         <label>
           <span className="etiqueta">Proveedor</span>
           <select value={proveedorId} onChange={(e) => setProveedorId(e.target.value)} className="input w-44">
@@ -119,21 +124,13 @@ export function VueltaRemito({ remitoId, piezas, proveedores, proveedorSugerido,
             ))}
           </select>
         </label>
-        {costo ? (
+        {costo && (
           <p className="text-sm pb-2">
             Costo: <strong>{costo.total === 0 ? "sin cargo" : formatearImporte(costo.total, costo.moneda)}</strong>{" "}
             <Link href={`/remitos/${remitoId}`} className="text-accent hover:underline">
               Corregir
             </Link>
           </p>
-        ) : (
-          <>
-            <label>
-              <span className="etiqueta">Costo total del servicio</span>
-              <input value={total} onChange={(e) => setTotal(e.target.value)} inputMode="decimal" placeholder="Se puede cargar después" className="input w-52" />
-            </label>
-            <MonedaSelect value={moneda} onChange={setMoneda} />
-          </>
         )}
         <input value={observacion} onChange={(e) => setObservacion(e.target.value)} placeholder="Observación (opcional)" aria-label="Observación" className="input flex-1 min-w-40 w-auto" />
         <button disabled={guardando} className="btn">

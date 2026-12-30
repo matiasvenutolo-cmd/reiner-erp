@@ -754,6 +754,8 @@ export const servicioItem = pgTable("servicio_item", {
   operacionId: text("operacion_id"),
   descripcion: text("descripcion").notNull(),
   cantidad: integer("cantidad").notNull(),
+  /** Respuesta de Julián 29/12: costo de esta pieza (todas sus unidades), en la moneda del servicio. null = sólo se sabe el total. */
+  costo: numeric("costo", { precision: 14, scale: 2, mode: "number" }),
 });
 export type ServicioItem = typeof servicioItem.$inferSelect;
 

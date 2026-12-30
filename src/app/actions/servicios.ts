@@ -5,7 +5,7 @@ import { revalidatePath } from "@/lib/revalidar";
 import { getUsuarioDeTercerizados } from "@/lib/session";
 import { getMovimientoTercerizado, registrarVueltaTercerizado } from "@/lib/data/compras";
 import { crearServicio, guardarCostoServicio, servicioDeRemito, validarCosto, type DatosCosto } from "@/lib/data/servicios";
-import type { Moneda } from "@/lib/data/gestion-compras";
+import type { CostoPorItem, Moneda } from "@/lib/costo-servicio";
 
 function revalidar() {
   for (const r of ["/tercerizados", "/remitos", "/compras", "/proveedores", "/stock", "/gestion", "/taller", "/proyectos"]) revalidatePath(r, "layout");
@@ -19,7 +19,7 @@ export type VueltaInput = {
   proveedorId: string;
   observacion: string;
   /** null = todavía no se sabe: se carga después. */
-  costo: { total: number; moneda: Moneda } | null;
+  costo: { total: number; moneda: Moneda; porItem: CostoPorItem | null } | null;
 };
 
 /** Vuelta de un remito: qué piezas volvieron, con su control, y el costo del servicio si ya se sabe. */

@@ -10,7 +10,7 @@ import { TipoMovimientoSelect } from "@/components/TipoMovimientoSelect";
 import { MovimientosTabla } from "@/components/MovimientosTabla";
 import { VueltaRemito } from "@/components/logistica/VueltaRemito";
 import { CostoServicio } from "@/components/logistica/CostoServicio";
-import { listarSolicitudes, type SolicitudDetalle } from "@/lib/data/gestion-compras";
+import { faltaCostoPorPieza, itemsDeCosto, listarSolicitudes, type SolicitudDetalle } from "@/lib/data/gestion-compras";
 import { getServiciosSinMandar } from "@/lib/data/servicios";
 import { proveedorDe } from "@/lib/envios";
 import { rutaPermitida } from "@/lib/nav";
@@ -239,6 +239,7 @@ export default async function TercerizadosPage({
                   <VueltaRemito
                     key={g.piezas.map((a) => `${a.otPiezaId}:${a.cantidadRecibida}`).join() + (g.servicio?.cotizacionElegidaId ?? "")}
                     remitoId={g.id}
+                    items={g.servicio ? itemsDeCosto(g.servicio.servicio!) : []}
                     proveedores={opciones}
                     proveedorSugerido={proveedorDe(proveedores, g.remito.destino)}
                     costo={g.servicio?.elegida ? { proveedorId: g.servicio.elegida.proveedorId, total: g.servicio.elegida.importe.total, moneda: g.servicio.elegida.moneda } : null}
@@ -269,7 +270,7 @@ export default async function TercerizadosPage({
             {sinCosto.map((s) => (
               <section key={s.id} className="tarjeta p-4 space-y-2">
                 <TituloServicio s={s} />
-                <CostoServicio remitoId={s.servicio!.remito!.id} proveedores={opciones} actual={null} proveedorSugerido={proveedorDe(proveedores, s.servicio!.remito!.destino)} />
+                <CostoServicio remitoId={s.servicio!.remito!.id} items={itemsDeCosto(s.servicio!)} proveedores={opciones} actual={null} proveedorSugerido={proveedorDe(proveedores, s.servicio!.remito!.destino)} />
               </section>
             ))}
           </div>
@@ -331,6 +332,14 @@ function TituloServicio({ s }: { s: SolicitudDetalle }) {
         )}
       </div>
       <div className="text-xs text-foreground-muted">{s.servicio!.items.map((i) => `${i.descripcion} × ${i.cantidad}`).join(" · ")}</div>
+      {r && faltaCostoPorPieza(s) && (
+        <div className="text-xs text-naranja-fg">
+          Falta el costo por pieza ·{" "}
+          <Link href={`/remitos/${r.id}`} className="text-accent hover:underline">
+            Cargarlo
+          </Link>
+        </div>
+      )}
     </div>
   );
 }
@@ -340,7 +349,9 @@ function ListaServicios({ servicios, href, accion }: { servicios: SolicitudDetal
     <ul className="tarjeta divide-y divide-border">
       {servicios.map((s) => (
         <li key={s.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
-          <TituloServicio s={s} />
+          <div className="flex-1 min-w-60">
+            <TituloServicio s={s} />
+          </div>
           <div className="flex items-center gap-3 text-sm">
             <span className="text-right">
               {s.elegida ? (

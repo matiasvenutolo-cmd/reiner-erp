@@ -10,6 +10,7 @@
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { cotizacionCompra, pagoCompra, pieza, proveedor, remito, remitoItem, servicioItem, solicitudCompra } from "@/lib/db/schema";
+import { sumarCostos, type CostoPorItem } from "@/lib/costo-servicio";
 import { hoyISO } from "@/lib/fecha";
 import { capitalizar, plural } from "@/lib/formato";
 import { exigirSolicitud, MONEDAS, siguienteNumero, tipoCambioPara, type Moneda } from "./gestion-compras";
@@ -67,7 +68,7 @@ export async function crearServicio(otPiezaIds: string[], usuarioId: string): Pr
   });
 }
 
-export type ItemEnviado = { otPiezaId: string | null; operacionId: string | null; piezaId: string; tratamiento: string | null; cantidad: number };
+export type ItemEnviado = { /** El de la pieza en el remito, para un remito que ya existía. */ id?: string; otPiezaId: string | null; operacionId: string | null; piezaId: string; tratamiento: string | null; cantidad: number };
 
 /**
  * Al generar un remito: si esas piezas ya se estaban cotizando, ese servicio pasa a "En el proveedor" con las que
@@ -116,7 +117,7 @@ export async function vincularRemito(tx: Tx, r: { id: string; numero: number; de
     solicitudId = s.id;
   }
   await tx.insert(servicioItem).values(
-    items.map((i) => ({ solicitudId, otPiezaId: i.otPiezaId, operacionId: i.operacionId, descripcion: descripcionPieza(nombres.get(i.piezaId)?.nombre ?? "Pieza", nombres.get(i.piezaId)?.codigo ?? i.piezaId), cantidad: i.cantidad })),
+    items.map((i) => ({ ...(i.id ? { id: i.id } : {}), solicitudId, otPiezaId: i.otPiezaId, operacionId: i.operacionId, descripcion: descripcionPieza(nombres.get(i.piezaId)?.nombre ?? "Pieza", nombres.get(i.piezaId)?.codigo ?? i.piezaId), cantidad: i.cantidad })),
   );
   return solicitudId;
 }
@@ -147,15 +148,19 @@ export async function getRemitosDeOrdenSinServicio(otPiezaIds: string[]): Promis
   return [...Map.groupBy(filas, (f) => f.id).values()].map((fs) => ({ id: fs[0].id, numero: fs[0].numero, destino: fs[0].destino, tratamientos: [...new Set(fs.map((f) => f.tratamiento).filter((x): x is string => !!x))] }));
 }
 
-export type DatosCosto = { proveedorId?: string | null; total: number; moneda: Moneda };
+/** `porItem` = lo que costó cada pieza del remito (el total es la suma); null = sólo se sabe el total. */
+export type DatosCosto = { proveedorId?: string | null; total: number; moneda: Moneda; porItem: CostoPorItem | null };
 
 /** Lo que se puede revisar antes de registrar nada (el costo se carga junto con la vuelta). */
 export function validarCosto(d: DatosCosto): void {
   if (!Number.isFinite(d.total) || d.total < 0) throw new Error("El costo del servicio va en números (0 si fue sin cargo).");
   if (!MONEDAS.includes(d.moneda)) throw new Error("Moneda inválida.");
+  if (!d.porItem) return;
+  if (d.porItem.some((i) => !Number.isFinite(i.costo) || i.costo < 0)) throw new Error("El costo de cada pieza va en números (0 si fue sin cargo).");
+  if (sumarCostos(d.porItem.map((i) => i.costo)) !== Math.round(d.total * 100) / 100) throw new Error("El total no coincide con la suma de las piezas.");
 }
 
-/** Carga o corrige el costo total de un servicio que ya salió. Lo que cotizó el proveedor queda para comparar. */
+/** Carga o corrige el costo de un servicio que ya salió, total o por pieza. Lo que cotizó el proveedor queda para comparar. */
 export async function guardarCostoServicio(solicitudId: string, d: DatosCosto, usuarioId: string): Promise<void> {
   validarCosto(d);
   const s = await exigirSolicitud(solicitudId);
@@ -165,6 +170,8 @@ export async function guardarCostoServicio(solicitudId: string, d: DatosCosto, u
   if (!proveedorId) throw new Error(`Elegí el proveedor del servicio: «${s.servicio.remito.destino}» no está cargado en Proveedores.`);
   if (s.pagado > 0 && s.elegida && (s.elegida.moneda !== d.moneda || s.elegida.proveedorId !== proveedorId)) throw new Error("Ya hay pagos registrados: el proveedor y la moneda no se cambian.");
   if (s.pagado > d.total) throw new Error("El costo no puede ser menor a lo que ya se pagó.");
+  const costoDe = d.porItem && new Map(d.porItem.map((i) => [i.id, i.costo]));
+  if (costoDe && (costoDe.size !== s.servicio.items.length || s.servicio.items.some((i) => !costoDe.has(i.id)))) throw new Error("Las piezas de este remito cambiaron: actualizá la pantalla.");
   const total = Math.round(d.total * 100) / 100;
   const hoy = hoyISO();
   const tc = await tipoCambioPara(d.moneda, hoy);
@@ -186,5 +193,8 @@ export async function guardarCostoServicio(solicitudId: string, d: DatosCosto, u
       ? (await tx.update(cotizacionCompra).set(valores).where(eq(cotizacionCompra.id, costo.id)).returning({ id: cotizacionCompra.id }))[0].id
       : (await tx.insert(cotizacionCompra).values({ solicitudId, observaciones: OBS_COSTO, ...valores }).returning({ id: cotizacionCompra.id }))[0].id;
     await tx.update(solicitudCompra).set({ cotizacionElegidaId: id }).where(eq(solicitudCompra.id, solicitudId));
+    // Con sólo el total se borran los de cada pieza: eran del costo anterior.
+    if (!costoDe) await tx.update(servicioItem).set({ costo: null }).where(eq(servicioItem.solicitudId, solicitudId));
+    else for (const [itemId, costoItem] of costoDe) await tx.update(servicioItem).set({ costo: costoItem }).where(eq(servicioItem.id, itemId));
   });
 }

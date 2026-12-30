@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getRemito } from "@/lib/data/remitos";
-import { listarSolicitudes } from "@/lib/data/gestion-compras";
+import { capitalizar } from "@/lib/formato";
+import { itemsDeCosto, listarSolicitudes } from "@/lib/data/gestion-compras";
 import { getProveedores } from "@/lib/data/logistica";
 import { getUsuarioActual } from "@/lib/session";
 import { rutaPermitida } from "@/lib/nav";
@@ -46,8 +47,13 @@ export default async function RemitoPage({
           )}
         </div>
         <CostoServicio
-          key={`${servicio?.cotizacionElegidaId}|${servicio?.elegida?.importe.total}`}
+          key={`${servicio?.cotizacionElegidaId}|${servicio?.elegida?.importe.total}|${servicio?.servicio?.items.map((i) => i.costo).join()}`}
           remitoId={id}
+          items={
+            servicio?.servicio
+              ? itemsDeCosto(servicio.servicio)
+              : remito.items.map((i) => ({ id: i.id, nombre: `${capitalizar(i.piezaNombre)} (${i.piezaCodigo})`, cantidad: i.cantidad, costo: null }))
+          }
           proveedores={proveedores.map((p) => ({ id: p.id, nombre: p.razonSocial }))}
           actual={servicio?.elegida ? { proveedorId: servicio.elegida.proveedorId, total: servicio.elegida.importe.total, moneda: servicio.elegida.moneda } : null}
           proveedorSugerido={proveedorDe(proveedores, remito.destino)}

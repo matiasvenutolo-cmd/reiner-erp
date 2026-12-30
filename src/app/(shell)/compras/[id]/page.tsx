@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getSolicitud, MONEDAS, compraSinOrden, type SolicitudDetalle } from "@/lib/data/gestion-compras";
+import { getSolicitud, itemsDeCosto, MONEDAS, compraSinOrden, type SolicitudDetalle } from "@/lib/data/gestion-compras";
 import { getProveedores } from "@/lib/data/logistica";
 import {
   actualizarSolicitudAction,
@@ -530,8 +530,9 @@ export default async function CompraPage({
           <h2 className="font-semibold">3 · {s.servicio ? "Costo y pago" : "Pago"}</h2>
           {s.servicio?.remito && abierta && (
             <CostoServicio
-              key={`${s.cotizacionElegidaId}|${s.elegida?.importe.total}`}
+              key={`${s.cotizacionElegidaId}|${s.elegida?.importe.total}|${s.servicio.items.map((i) => i.costo).join()}`}
               remitoId={s.servicio.remito.id}
+              items={itemsDeCosto(s.servicio)}
               proveedores={proveedores.map((p) => ({ id: p.id, nombre: p.razonSocial }))}
               actual={s.elegida && { proveedorId: s.elegida.proveedorId, total: s.elegida.importe.total, moneda: s.elegida.moneda }}
               proveedorSugerido={proveedorDe(proveedores, s.servicio.remito.destino)}

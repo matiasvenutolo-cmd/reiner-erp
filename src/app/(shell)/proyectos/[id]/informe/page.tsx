@@ -38,8 +38,8 @@ export default async function InformeOrdenPage({ params }: { params: Promise<{ i
   const cerrada = m.estadoProyecto === "terminado" || m.estadoProyecto === "entregado";
   const p = plan.resultado.proyectos.find((x) => x.id === id);
   const tareas = plan.resultado.tareas.filter((t) => t.proyectoId === id);
-  // Los precios los ve quien entra a Compras.
-  const veCostos = rutaPermitida(yo.rol, "/compras");
+  // Los costos los ven todos los que entran a las órdenes, también Horacio (respuesta de Julián, 29/12). El link, quien puede abrirlo.
+  const conLink = (cs: CostoInforme[]) => cs.map((c) => ({ ...c, href: c.href && rutaPermitida(yo.rol, c.href) ? c.href : null }));
 
   const filas = informe.piezas
     .filter((x) => !x.comprada && x.pasos.some((s) => s.tipo !== "compras"))
@@ -151,7 +151,7 @@ export default async function InformeOrdenPage({ params }: { params: Promise<{ i
           )}
         </section>
 
-        {veCostos && <Costos compras={informe.compras} servicios={informe.servicios} />}
+        <Costos compras={conLink(informe.compras)} servicios={conLink(informe.servicios)} />
 
         <p className="text-[11px] text-foreground-muted">
           Impreso el {formatearFecha(hoy)}. Las horas son las que registró el taller, sin paradas ni «Fin del día».

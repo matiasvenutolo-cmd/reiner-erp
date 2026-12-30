@@ -2,12 +2,14 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { PestanasTercerizados } from "@/components/ui/PestanasSecciones";
 import Link from "next/link";
 import { listarRemitos } from "@/lib/data/remitos";
-import { listarSolicitudes } from "@/lib/data/gestion-compras";
+import { faltaCostoPorPieza, listarSolicitudes } from "@/lib/data/gestion-compras";
 import { formatearImporte } from "@/lib/formato";
 
 export default async function RemitosPage() {
   const [remitos, solicitudes] = await Promise.all([listarRemitos(), listarSolicitudes()]);
   const costoDe = new Map(solicitudes.filter((s) => s.remitoId && s.elegida).map((s) => [s.remitoId, s.elegida!.importe]));
+
+  const sinPorPieza = new Set(solicitudes.filter((s) => s.remitoId && faltaCostoPorPieza(s)).map((s) => s.remitoId));
 
   return (
     <div className="space-y-6">
@@ -50,6 +52,11 @@ export default async function RemitosPage() {
                     ) : (
                       <Link href={`/remitos/${r.id}`} className="text-xs text-accent hover:underline">
                         Cargar costo
+                      </Link>
+                    )}
+                    {sinPorPieza.has(r.id) && (
+                      <Link href={`/remitos/${r.id}`} className="block text-xs text-naranja-fg hover:underline">
+                        Falta por pieza
                       </Link>
                     )}
                   </td>

@@ -8,7 +8,6 @@
 import { eq, desc, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { remito, remitoItem, pieza, usuario, movimientoStock, stockPieza } from "@/lib/db/schema";
-import { getStockDisponible } from "./stock";
 import { getMovimientoTercerizado } from "./compras";
 import { vincularRemito } from "./servicios";
 
@@ -173,7 +172,8 @@ export async function generarRemito(input: GenerarRemitoInput): Promise<string> 
       });
       // Una pieza en fabricación que sale a un tercerizado no estaba en el almacén: no se descuenta.
       if (item.otPiezaId) continue;
-      const disponible = await getStockDisponible(item.piezaId);
+      const [stock] = await tx.select({ cantidad: stockPieza.cantidadDisponible }).from(stockPieza).where(eq(stockPieza.piezaId, item.piezaId));
+      const disponible = stock?.cantidad ?? 0;
       const nuevoDisponible = Math.max(0, disponible - item.cantidad);
       await tx
         .insert(stockPieza)
@@ -182,12 +182,12 @@ export async function generarRemito(input: GenerarRemitoInput): Promise<string> 
     }
 
     // Comentarios 28/12: lo que sale a un proceso de un tercero queda además como un servicio, para cargarle el costo.
-    const deOrdenes = input.items.filter((i) => i.otPiezaId);
-    if (deOrdenes.length)
+    // Con todas las piezas del envío, también las agregadas a mano: el costo es de todo lo que salió.
+    if (input.items.some((i) => i.otPiezaId))
       await vincularRemito(
         tx,
         nuevo,
-        deOrdenes.map((i) => ({ otPiezaId: i.otPiezaId!, operacionId: pasoDe.get(i.otPiezaId!) ?? null, piezaId: i.piezaId, tratamiento: i.tratamiento || null, cantidad: i.cantidad })),
+        input.items.map((i) => ({ otPiezaId: i.otPiezaId || null, operacionId: (i.otPiezaId && pasoDe.get(i.otPiezaId)) || null, piezaId: i.piezaId, tratamiento: i.tratamiento || null, cantidad: i.cantidad })),
         input.usuarioId,
       );
 
