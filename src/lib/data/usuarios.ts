@@ -83,11 +83,11 @@ export async function cambiarClavePropia(id: string, clave: string): Promise<voi
   await db.update(usuario).set({ passwordHash: await hashSecret(clave), debeCambiarClave: false, updatedAt: new Date() }).where(eq(usuario.id, id));
 }
 
-/** Restablece contraseña (staff) o PIN (operario) según el rol actual del usuario. */
-export async function restablecerCredencial(id: string, secreto: string): Promise<void> {
+/** Restablece contraseña (staff) o PIN (operario) según el rol actual. `provisoria`: la puso otra persona, así que hay que cambiarla al entrar. */
+export async function restablecerCredencial(id: string, secreto: string, provisoria: boolean): Promise<void> {
   const existente = await getUsuario(id);
   if (!existente) throw new Error("Usuario inexistente");
   const hash = await hashSecret(secreto);
-  const campo = existente.rol === "operario" ? { pinHash: hash } : { passwordHash: hash };
+  const campo = existente.rol === "operario" ? { pinHash: hash } : { passwordHash: hash, debeCambiarClave: provisoria };
   await db.update(usuario).set({ ...campo, updatedAt: new Date() }).where(eq(usuario.id, id));
 }

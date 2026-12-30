@@ -1,4 +1,5 @@
 import { Aviso } from "@/components/ui/Aviso";
+import { ClaveUsuario } from "@/components/ClaveUsuario";
 import { NuevoUsuario } from "@/components/NuevoUsuario";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { redirect } from "next/navigation";
@@ -10,7 +11,6 @@ import { CentroTrabajoSelect } from "@/components/CentroTrabajoSelect";
 import {
   actualizarRolAction,
   alternarActivoAction,
-  restablecerCredencialAction,
 } from "@/app/actions/usuarios";
 
 export default async function UsuariosPage({ searchParams }: { searchParams: Promise<{ error?: string; aviso?: string }> }) {
@@ -78,19 +78,7 @@ export default async function UsuariosPage({ searchParams }: { searchParams: Pro
                   )}
                 </td>
                 <td className="px-4 py-2.5">
-                  <form action={restablecerCredencialAction} className="flex items-center gap-1">
-                    <input type="hidden" name="usuarioId" value={u.id} />
-                    <input
-                      name="secreto"
-                      type="text"
-                      placeholder={u.rol === "operario" ? "Nuevo PIN" : "Nueva contraseña"}
-                      required
-                      className="input text-xs py-1 min-w-32"
-                    />
-                    <button type="submit" className="text-xs text-accent hover:underline whitespace-nowrap">
-                      Guardar
-                    </button>
-                  </form>
+                  <ClaveUsuario usuarioId={u.id} nombre={u.nombre} pin={u.rol === "operario"} key={u.rol} />
                 </td>
               </tr>
             ))}

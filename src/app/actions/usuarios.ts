@@ -73,11 +73,18 @@ export async function alternarActivoAction(formData: FormData) {
   revalidatePath("/usuarios");
 }
 
-export async function restablecerCredencialAction(formData: FormData) {
-  await exigirGestorDeAccesos();
-  const id = String(formData.get("usuarioId") ?? "");
+/** Cargar una contraseña o PIN (30/12): confirma qué quedó. Si la contraseña es de otra persona, es provisoria. */
+export async function restablecerCredencialAction(formData: FormData): Promise<{ error?: string; ok?: string }> {
+  const actual = await exigirGestorDeAccesos();
+  const u = await getUsuario(String(formData.get("usuarioId") ?? ""));
   const secreto = String(formData.get("secreto") ?? "").trim();
-  if (!id || !secreto) throw new Error("Falta la nueva contraseña/PIN.");
-  await restablecerCredencial(id, secreto);
+  if (!u) return { error: "Ese usuario ya no existe. Actualizá la página." };
+  const pin = u.rol === "operario";
+  if (!secreto) return { error: pin ? "Falta el PIN." : "Falta la contraseña." };
+  const propia = u.id === actual.id;
+  await restablecerCredencial(u.id, secreto, !propia);
   revalidatePath("/usuarios");
+  if (pin) return { ok: `PIN de ${u.nombre} guardado.` };
+  if (propia) return { ok: "Tu contraseña quedó guardada." };
+  return { ok: `Contraseña de ${u.nombre} guardada. Al entrar va a tener que elegir una propia.` };
 }
