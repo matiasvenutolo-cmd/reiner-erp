@@ -57,7 +57,11 @@ export default async function ParquePage({ searchParams }: { searchParams: Promi
                   <Link href={`/servicio-tecnico/maquinas/${m.id}`} className="text-lg font-semibold hover:underline">
                     {m.nombre}
                   </Link>
-                  <p className="text-xs text-foreground-muted">{m.clienteNombre}</p>
+                  <p className="text-xs text-foreground-muted">
+                    <Link href={`/servicio-tecnico/clientes/${m.clienteId}`} className="hover:text-accent hover:underline">
+                      {m.clienteNombre}
+                    </Link>
+                  </p>
                 </div>
                 <BadgeNivel nivel={m.semaforo.nivel} />
               </div>

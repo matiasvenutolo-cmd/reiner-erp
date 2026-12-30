@@ -138,6 +138,12 @@ export const cliente = pgTable("cliente", {
   numeroBejerman: text("numero_bejerman"),
   contacto: text("contacto"),
   pais: text("pais"),
+  // Fichero de clientes (30/12). Todos opcionales.
+  cuit: text("cuit"),
+  direccion: text("direccion"),
+  telefono: text("telefono"),
+  email: text("email"),
+  observaciones: text("observaciones"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });

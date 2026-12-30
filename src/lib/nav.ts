@@ -112,6 +112,7 @@ const NAV_ITEMS: NavEntry[] = [
   // Servicio técnico (18/12): tablero con alertas, parque instalado en los clientes e informes desde la tablet.
   { href: "/servicio-tecnico", label: "Tablero", roles: SERVICIO, grupo: "servicio", ayuda: "Qué máquina está comprometida, qué servicio vence y qué hay que seguir" },
   { href: "/servicio-tecnico/maquinas", label: "Parque instalado", roles: SERVICIO, grupo: "servicio", ayuda: "Máquinas de cada cliente, su ficha y su historial" },
+  { href: "/servicio-tecnico/clientes", label: "Clientes", roles: SERVICIO, grupo: "servicio", ayuda: "Datos de cada cliente y sus máquinas" },
   { href: "/servicio-tecnico/informes/nuevo", label: "Nuevo informe", roles: SERVICIO, grupo: "servicio" },
   { href: "/servicio-tecnico/informes", label: "Informes", roles: SERVICIO, grupo: "servicio", enMenu: false, dentroDe: "/servicio-tecnico/maquinas" },
   { href: "/servicio-tecnico/plantilla", label: "Plantilla de checklist", roles: SERVICIO, grupo: "servicio", enMenu: false, dentroDe: "/servicio-tecnico/maquinas" },

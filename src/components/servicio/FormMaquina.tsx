@@ -3,7 +3,7 @@ import { CAMPOS_FICHA, FRECUENCIA_LABEL, type Ficha } from "@/lib/servicio/regla
 import { ChequeoMaquina } from "./ChequeoMaquina";
 
 /** Datos de la máquina y ficha DNI: el mismo formulario para el alta y para editar desde la hoja de vida. */
-export function CamposMaquina({ m, clientes, modelos }: { m?: StMaquina; clientes: Cliente[]; modelos: { id: string; nombre: string }[] }) {
+export function CamposMaquina({ m, clientes, modelos, clienteId }: { m?: StMaquina; clientes: Cliente[]; modelos: { id: string; nombre: string }[]; /** Cliente ya elegido (alta desde su ficha). */ clienteId?: string }) {
   const ficha = (m?.ficha ?? {}) as Ficha;
   return (
     <div className="space-y-5">
@@ -11,7 +11,7 @@ export function CamposMaquina({ m, clientes, modelos }: { m?: StMaquina; cliente
       <fieldset className="grid gap-3 sm:grid-cols-2">
         <div className="sm:col-span-2">
           <label className="etiqueta" htmlFor="clienteId">Cliente</label>
-          <select id="clienteId" name="clienteId" defaultValue={m?.clienteId ?? ""} required className="input w-full">
+          <select id="clienteId" name="clienteId" defaultValue={m?.clienteId ?? clienteId ?? ""} required className="input w-full">
             <option value="" disabled>
               Elegí el cliente
             </option>

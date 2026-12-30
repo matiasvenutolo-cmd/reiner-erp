@@ -103,5 +103,6 @@ export const ICONO_RUTA: Record<string, string> = {
   "/gestion": "usuarios",
   "/servicio-tecnico": "alerta",
   "/servicio-tecnico/maquinas": "montaje",
+  "/servicio-tecnico/clientes": "usuarios",
   "/servicio-tecnico/informes/nuevo": "mas",
 };

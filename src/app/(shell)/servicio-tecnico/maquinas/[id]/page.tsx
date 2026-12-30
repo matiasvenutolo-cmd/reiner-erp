@@ -60,6 +60,7 @@ export default async function HojaDeVidaPage({
   ]);
   if (!h) notFound();
   const { maquina: m, semaforo: s } = h;
+  const cliente = clientes.find((c) => c.id === m.clienteId);
   const hoy = hoyISO();
   const ficha = m.ficha as Ficha;
   const abiertos = h.pendientes.filter((p) => p.estado === "abierto");
@@ -92,6 +93,17 @@ export default async function HojaDeVidaPage({
           ]
             .filter(Boolean)
             .join(" · ")}
+        </p>
+        <p className="text-sm text-foreground-muted">
+          <Link
+            href={`/servicio-tecnico/clientes/${m.clienteId}`}
+            className="text-accent hover:underline"
+          >
+            Ficha de {m.clienteNombre}
+          </Link>
+          {[cliente?.contacto, cliente?.telefono]
+            .filter(Boolean)
+            .map((x) => ` · ${x}`)}
         </p>
       </PageHeader>
       {ok && <Aviso tipo="ok">{ok}</Aviso>}
